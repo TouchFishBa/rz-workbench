@@ -112,7 +112,7 @@
 
 ## 2. 数据模型设计
 
-存储：`~/.local-bench/workbench.json`（Windows 为 `C:\Users\<用户>\.local-bench\workbench.json`），由 `core/paths.js` 统一解析，**桌面版 / Web 版 / 打包后的 exe 共用同一份数据**；放在用户主目录而非项目目录，是为了打包后 `resources/app.asar` 只读时仍可写。首次启动自动从旧位置（项目 `data/workbench.json`、Electron `userData/workbench.json`）一次性迁移。原子写入 `tmp + rename`；读取损坏时回退空数据，不崩溃。注意不要同时开着桌面版和 Web 服务——两端各自持有内存副本，后写会覆盖先写。
+存储：**项目根目录 `data/workbench.json`**（模块数据在 `data/modules/`），由 `core/paths.js` 统一解析，**桌面版 / Web 版 / 打包后的 exe 共用同一份数据**，不写入 C 盘用户目录。打包后 `resources/app.asar` 只读，此时自动退到 exe 同级目录的 `data/`；也可用环境变量 `WORKBENCH_DATA_DIR` 覆盖整个数据根目录。首次启动自动从旧位置（`~/.local-bench/workbench.json`、Electron `userData/workbench.json`、`~/.local-bench/modules/*.json`）**复制迁移**，源文件保留作为备份、不删除不覆盖。原子写入 `tmp + rename`；读取损坏时回退空数据，不崩溃。注意不要同时开着桌面版和 Web 服务——两端各自持有内存副本，后写会覆盖先写。
 
 ```jsonc
 {
@@ -313,7 +313,7 @@ npm test           # 核心链路冒烟测试（4 组）
 直接双击 `renderer/index.html` 是离线 Demo 预览（模拟数据，不启动真实进程）。
 
 > 只有 Electron 模式提供「系统文件选择器」这一原生能力；浏览器模式受沙箱限制，用内置目录浏览器 + 粘贴绝对路径替代。
-> 数据文件统一为 `~/.local-bench/workbench.json`，桌面版 / Web 版 / 打包版互通，旧位置数据首次启动自动迁移。
+> 数据文件统一为项目根目录 `data/workbench.json`，桌面版 / Web 版互通，打包版用 exe 同级 `data/`；C 盘旧位置数据首次启动自动复制迁移进来，之后不再写入用户主目录。
 > 直接打开 HTML 或编辑器内置静态预览会进入 **Demo 模式**，顶栏显示醒目「演示数据」徽标：其中 8 个项目是 `renderer/demo.js` 里的模拟数据，不写磁盘，也不会出现在桌面版里。
 > `PORT` / `HOST` 可改监听地址；国内网络可用 `ELECTRON_MIRROR` 与 `ELECTRON_BUILDER_BINARIES_MIRROR` 指向 npmmirror 加速。
 > **环境坑**：某些基于 Electron 的 IDE 集成终端会注入 `ELECTRON_RUN_AS_NODE=1`，会让 Electron 退化成纯 Node 而不弹窗口。`start-desktop.bat` 已自动清除；命令行可用 `env -u ELECTRON_RUN_AS_NODE npm start`（Git Bash）或 `Remove-Item Env:ELECTRON_RUN_AS_NODE; npm start`（PowerShell）。
@@ -326,3 +326,86 @@ npm test           # 核心链路冒烟测试（4 组）
 - Web 模式无法调用系统原生文件选择器，改用内置目录浏览器（同样只允许选文件夹）+ 粘贴绝对路径；Electron 模式下为原生多选对话框。
 - 启动命令由用户自行填写并以本机 shell 执行，等同于在终端手动运行；请只登记自己信任的项目。
 - 未做进程崩溃后的自动重启策略与端口占用检测（可基于 `state` 事件扩展）。
+
+---
+
+## 6. 附录 · 可插拔模块架构（v2 重构）
+
+> 本次重构把「单一项目启动工具」升级为「模块化个人工作台」，但第 0–5 章描述的三态传输层、旧数据模型与进程管理**完全保留**，旧项目能力作为 `projects` 模块接入新注册中心，零数据迁移。
+
+### 6.1 分层
+
+```
+┌─ renderer/ · 工作台 Shell（默认 Agent 对话页）────────────────────┐
+│  shell.js  统一刷新 refreshAll()：渲染函数之间严格单向、不互调      │
+│  modules/  agent · navigation · ledger · life · manager · generic   │
+│  legacy.html  旧界面完整保留，由 projects 模块 iframe 挂载           │
+└───────────────────────┬───────────────────────────────────────────┘
+                        │ WB.invoke('rpc', method, payload)
+        ┌───────────────┼────────────────┐
+        │ Electron IPC   │ REST /api/rpc  │ 浏览器内同构内核（Demo）
+        └───────────────┴────────────────┘
+                        │  共用 core/modules/rpc.js 方法表
+┌───────────────────────▼───────────────────────────────────────────┐
+│ core/modules/ · 同构内核（UMD，Node require / 浏览器 <script> 同源）│
+│  registry 注册中心 → datalayer 统一数据访问层 → agent 中枢            │
+│  base BaseModule ← defs/* 声明式定义（含动态生成模块）                │
+│  errors 统一错误码 · schema 校验与查询 · storage 多环境适配器         │
+│  intent 离线中文意图 · modulegen 模块生成 · llm 模型接入               │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### 6.2 统一接口契约
+
+| 成员 | 内容 |
+|---|---|
+| `metadata` | `id / name / description / version / icon / capabilities[] / keywords[] / ui / defaultView` |
+| `query(params)` | 条件查询，返回结构化 JSON（`items / total / aggregate / groups / stats / timeline`） |
+| `mutate(action, payload)` | `create / update / delete / import / clear-samples / clear`，返回操作结果 |
+| `schema` | `primary / dateField / amountField / tagField / fields[{key,label,type,required,options,autoNow}]` |
+| 返回格式 | 恒为 `{ success, data, error }`，`error = { code, message, details? }` |
+| 错误码 | `MODULE_NOT_FOUND` `MODULE_DISABLED` `PERMISSION_DENIED` `VALIDATION_ERROR` `CONFIRM_REQUIRED` `AGENT_WRITE_RESTRICTED` `AGENT_NO_MODULE` `UNKNOWN_ACTION` `UPGRADE_INVALID` … |
+
+动态模块的定义是**纯数据**（可序列化、可持久化），运行能力由 `BaseModule` 统一提供，因此「生成 schema 与接口骨架」不需要生成业务代码，也不会出现接口不一致。
+
+### 6.3 注册中心与权限
+
+`ModuleRegistry` 维护 manifest（`state / version / installedAt / permissions / customDef`），提供 `register / enable / disable / uninstall / upgrade / setPermissions / invoke`。所有模块访问都必须经过 `invoke` 做三重裁决：模块是否启用 → 方法是否允许 → 调用方（`user / agent / system`）是否有权限。
+
+- 停用：业务调用返回 `MODULE_DISABLED`，`schema / metadata / describe` 仍可查看；数据保留。
+- Agent 默认只读；写操作仅允许白名单 `create`，且必须由 `AgentService.confirm()` 带上一次性确认令牌；删除、修改、导入一律拒绝。
+- 内置模块禁止卸载，自定义模块卸载默认保留数据（`purge` 才清除）。
+- 升级自动递增版本并保留数据，自定义模块可在管理页编辑字段（结构升级）或删除。
+
+### 6.4 Agent 中枢
+
+意图解析双保险：配置模型时先让 LLM 输出结构化意图 JSON（system prompt 注入全部模块 schema），解析失败或超时自动回退**离线中文规则引擎**——因此不配任何 API 也能准确理解「昨天花了多少钱」「今天做了什么」「昨天去了哪里」「MDN 是做什么的」。规则引擎负责时间词（今天/昨天/前天/本周/上周/本月/上月/今年/最近 N 天）、模块关键词路由、金额与 URL 抽取、分类推断。
+
+所有查询经 `UnifiedDataLayer` 落到具体模块；写操作生成 `preview{token, changes[], warnings[]}`，前端渲染成可编辑的变更预览卡，用户点「确认执行」才调用 `confirm(token, payload)`。无法匹配时返回 `AGENT_NO_MODULE`（「未找到对应模块，是否创建新模块？」）并引导模块创建向导。
+
+### 6.5 模块扩展
+
+对话里说「我想记录待办事项」→ `ModuleGenerator` 解析模块名、字段与类型（内置待办 / 读书 / 健身 / 习惯 / 联系人 / 旅行模板，也支持「包含 A、B、C」显式列字段）→ 生成 schema 与接口骨架 → 注册（同样先预览确认）→ 侧边栏出现入口 → `generic` 视图自动渲染列表 + 表单 + 筛选 + 导入导出。新模块立即具备与内置模块一致的查询、写入与 Agent 可访问能力。
+
+### 6.6 存储、备份与视觉
+
+- 模块数据与注册表：项目 `data/modules/*.json`（fs 原子写），Demo 用 `localStorage['wb_ws_*']`，测试用内存适配器；`data/` 已加入 `.gitignore`（仅保留 `.gitkeep` 占位），不进版本库。
+- 首屏「导出 JSON 备份 / 导入恢复」覆盖全部模块；每模块另有导入导出、清空示例；记账额外导出 CSV。
+- **示例数据默认关闭**：`registry.json` 的 `settings.seedSamples=false`，且每个模块记录 `seeded` 标记，因此工作台开箱为空、清空后重启不会重新注入。需要演示时由「模块管理」通过 `registry.seedSamples` / `module.seedSamples` 显式开启或手动加载；`module.clearSamples` / `module.clearAll` 清空，注入的记录统一带 `_sample:true`。用户已登记的 `data/workbench.json` 项目数据不参与任何清空操作。
+- 图表全部手写内联 SVG（分组柱状图 / 环形饼图 / 折线趋势图），零外部框架、CDN、字体依赖；支出红、收入绿、货币 ¥。
+- 前端交互遵循单向调用链：`交互 → 改数据 → refreshAll() → renderSidebar / renderHead / renderView / renderStatus`，渲染函数互不调用，杜绝循环刷新。
+- 响应式：窄屏侧边栏转底部 Tab，按钮 ≥44px、输入框 16px，适配 iPhone 底部安全区。
+
+### 6.7 新增文件清单
+
+| 路径 | 职责 |
+|---|---|
+| `core/modules/*.js` · `defs/*.js` | 同构内核与 5 个模块定义（4 个首批 + 旧项目适配） |
+| `renderer/index.html` · `shell.js` · `shell.css` | 新工作台壳层、默认 Agent 首页、动态侧边栏 |
+| `renderer/legacy.html` | 旧界面原样保留，供 projects 模块 iframe 复用 |
+| `renderer/modules/*.js` | 四个模块界面、模块管理、动态模块通用界面、SVG 组件 |
+| `renderer/demo-kernel.js` | Demo 模式在浏览器内装配完整内核 |
+| `scripts/module-test.js` | 12 组架构测试（接口 / 生命周期 / 权限 / 意图 / 生成 / 持久化 / 同构 / 数据目录 / 示例策略） |
+
+**iframe 桥接坑**：`renderer/legacy.html` 被工作台以 iframe 嵌入时，Electron 默认不把 preload 注入子框架，旧页面拿不到 `window.workbench` 会退化成 `demo` 模式，显示出 `demo.js` 里的 8 个模拟项目而不是真实登记的项目。修复为两层：`electron/main.js` 开启 `nodeIntegrationInSubFrames: true`；`renderer/api.js` 在检测到父页面已有真实 `WB` 时直接复用父页面实例（`invoke` / `on` / `mode` 全量代理）。两种运行形态都已实测：iframe 的 `body.dataset.mode` 为 `electron` / `web`，演示徽标隐藏，项目数为 `data/workbench.json` 里的 6 条。
+

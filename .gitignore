@@ -1,7 +1,9 @@
 node_modules/
 dist/
 build/win-*.png
-data/*.json
+# 本机数据（项目登记 + 可插拔模块数据）不进版本库，但保留 data/ 目录占位
+data/*
+!data/.gitkeep
 *.log
 .DS_Store
 Thumbs.db

@@ -1,0 +1,112 @@
+'use strict';
+/* ============================================================
+ * 统一错误码与返回格式  ·  Node / 浏览器同构（UMD）
+ * 所有模块接口恒返回 { success, data, error }
+ * ============================================================ */
+;(function (root) {
+  const NS = (root.WBCore = root.WBCore || {});
+
+  const CODES = {
+    OK: 'OK',
+    INVALID_PARAMS: 'INVALID_PARAMS',
+    VALIDATION_ERROR: 'VALIDATION_ERROR',
+    NOT_FOUND: 'NOT_FOUND',
+    DUPLICATE: 'DUPLICATE',
+    MODULE_NOT_FOUND: 'MODULE_NOT_FOUND',
+    MODULE_DISABLED: 'MODULE_DISABLED',
+    MODULE_ALREADY_EXISTS: 'MODULE_ALREADY_EXISTS',
+    MODULE_BUILTIN_LOCKED: 'MODULE_BUILTIN_LOCKED',
+    PERMISSION_DENIED: 'PERMISSION_DENIED',
+    METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
+    UNKNOWN_ACTION: 'UNKNOWN_ACTION',
+    UNKNOWN_METHOD: 'UNKNOWN_METHOD',
+    CONFIRM_REQUIRED: 'CONFIRM_REQUIRED',
+    CONFIRM_EXPIRED: 'CONFIRM_EXPIRED',
+    AGENT_NO_MODULE: 'AGENT_NO_MODULE',
+    AGENT_WRITE_RESTRICTED: 'AGENT_WRITE_RESTRICTED',
+    LLM_ERROR: 'LLM_ERROR',
+    LLM_NOT_CONFIGURED: 'LLM_NOT_CONFIGURED',
+    STORAGE_ERROR: 'STORAGE_ERROR',
+    UPGRADE_INVALID: 'UPGRADE_INVALID',
+    INTERNAL_ERROR: 'INTERNAL_ERROR',
+  };
+
+  const MESSAGES = {
+    INVALID_PARAMS: '参数无效',
+    VALIDATION_ERROR: '数据校验未通过',
+    NOT_FOUND: '记录不存在',
+    DUPLICATE: '已存在相同记录',
+    MODULE_NOT_FOUND: '未找到对应模块',
+    MODULE_DISABLED: '模块已停用',
+    MODULE_ALREADY_EXISTS: '同名模块已存在',
+    MODULE_BUILTIN_LOCKED: '内置模块不允许卸载',
+    PERMISSION_DENIED: '当前调用方没有该权限',
+    METHOD_NOT_ALLOWED: '不允许调用该方法',
+    UNKNOWN_ACTION: '未知操作',
+    UNKNOWN_METHOD: '未知接口',
+    CONFIRM_REQUIRED: '写操作需要先展示变更预览并经用户确认',
+    CONFIRM_EXPIRED: '变更预览已失效，请重新发起',
+    AGENT_NO_MODULE: '未找到对应模块，是否创建新模块？',
+    AGENT_WRITE_RESTRICTED: 'Agent 仅可执行受限写操作，且必须经确认',
+    LLM_ERROR: '模型调用失败',
+    LLM_NOT_CONFIGURED: '尚未配置模型，已使用内置离线意图引擎',
+    STORAGE_ERROR: '数据读写失败',
+    UPGRADE_INVALID: '升级版本必须高于当前版本',
+    INTERNAL_ERROR: '内部错误',
+  };
+
+  /** 成功结果 */
+  function ok(data) {
+    return { success: true, data: data === undefined ? null : data, error: null };
+  }
+
+  /** 失败结果：error 恒为 { code, message, details? } */
+  function fail(code, message, details) {
+    const c = CODES[code] ? code : 'INTERNAL_ERROR';
+    const error = { code: c, message: message || MESSAGES[c] || c };
+    if (details !== undefined) error.details = details;
+    return { success: false, data: null, error };
+  }
+
+  /** 把抛出的异常转成统一失败结果 */
+  function fromError(err) {
+    if (err && err.__wbResult) return err.__wbResult;
+    const code = err && err.code && CODES[err.code] ? err.code : 'INTERNAL_ERROR';
+    return fail(code, err && err.message ? err.message : String(err));
+  }
+
+  /** 包装同步函数：已是 Result 则原样返回，否则包成 ok / fail */
+  function attempt(fn) {
+    try {
+      const value = fn();
+      return value && typeof value === 'object' && typeof value.success === 'boolean' ? value : ok(value);
+    } catch (err) {
+      return fromError(err);
+    }
+  }
+
+  /** 包装异步函数 */
+  async function attemptAsync(fn) {
+    try {
+      const value = await fn();
+      return value && typeof value === 'object' && typeof value.success === 'boolean' ? value : ok(value);
+    } catch (err) {
+      return fromError(err);
+    }
+  }
+
+  /** 抛出带错误码的异常，供内部层层传递 */
+  function raise(code, message, details) {
+    const r = fail(code, message, details);
+    const e = new Error(r.error.message);
+    e.code = r.error.code;
+    e.__wbResult = r;
+    throw e;
+  }
+
+  function isOk(result) { return !!(result && result.success); }
+
+  const Errors = { CODES, MESSAGES, ok, fail, fromError, attempt, attemptAsync, raise, isOk };
+  NS.Errors = Errors;
+  if (typeof module === 'object' && module.exports) module.exports = Errors;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

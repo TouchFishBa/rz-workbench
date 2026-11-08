@@ -13,6 +13,7 @@ const { Workbench, StoreError } = require('./core');
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || '127.0.0.1';
 const RENDERER = path.join(__dirname, 'renderer');
+const CORE = path.join(__dirname, 'core');
 const wb = new Workbench();
 const sseClients = new Set();
 
@@ -69,9 +70,18 @@ for (const type of ['change', 'log', 'state', 'logs-cleared']) {
 
 function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const file = path.resolve(RENDERER, rel);
-  if (!file.startsWith(RENDERER + path.sep) && file !== path.join(RENDERER, 'index.html')) {
-    return send(res, 403, 'Forbidden', { 'Content-Type': 'text/plain; charset=utf-8' });
+  // 同构内核脚本：只允许 /core/modules/*.js，供浏览器 Demo 模式直接运行
+  let file;
+  if (rel.startsWith('core/modules/') && rel.endsWith('.js')) {
+    file = path.resolve(__dirname, rel);
+    if (!file.startsWith(CORE + path.sep)) {
+      return send(res, 403, 'Forbidden', { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+  } else {
+    file = path.resolve(RENDERER, rel);
+    if (!file.startsWith(RENDERER + path.sep) && file !== path.join(RENDERER, 'index.html')) {
+      return send(res, 403, 'Forbidden', { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
   }
   fs.readFile(file, (err, buf) => {
     if (err) return send(res, 404, 'Not Found', { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -109,6 +119,9 @@ const server = http.createServer(async (req, res) => {
       return ok(res, { nativePicker: false, mode: 'web', platform: process.platform });
 
     if (p === '/api/snapshot' && method === 'GET') return ok(res, wb.getSnapshot());
+
+    // 可插拔模块 / Agent 统一 RPC：与 Electron IPC 共用 core/modules/rpc.js
+    if (p === '/api/rpc' && method === 'POST') return ok(res, await wb.rpc(body.method, body.payload || body));
 
     // ---- 项目 ----
     if (p === '/api/projects' && method === 'POST') return ok(res, wb.createProject(body));

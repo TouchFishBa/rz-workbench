@@ -8,6 +8,26 @@
  * WB.on(fn) 接收 { type: change|log|state|logs-cleared, payload }
  */
 (function () {
+  // ---- iframe 兜底 ----
+  // 旧界面 legacy.html 由工作台以 iframe 嵌入。某些环境下 preload 不会注入子框架，
+  // 旧页面会因拿不到 window.workbench 而误判为 Demo，显示出 8 个模拟项目。
+  // 此时直接复用父页面已连上真实后端的 WB 实例（同源时可用），保证读到真实项目数据。
+  let parentWB = null;
+  try { if (window.parent !== window && window.parent.WB) parentWB = window.parent.WB; } catch { /* 跨域时忽略 */ }
+  if (!window.workbench && parentWB && parentWB.mode !== 'demo') {
+    window.WB = {
+      get mode() { return parentWB.mode; },
+      get capabilities() { return parentWB.capabilities; },
+      invoke: (...args) => parentWB.invoke(...args),
+      on: (fn) => parentWB.on(fn),
+      init: async () => {
+        document.body.dataset.mode = parentWB.mode;
+        return parentWB.capabilities;
+      },
+    };
+    return;
+  }
+
   const listeners = new Set();
   // http 协议不代表一定挂着我们的后端（例如编辑器内置静态预览），init() 会探测后回退到 demo
   let mode = window.workbench ? 'electron'
@@ -39,6 +59,8 @@
       'folder.browse': () => ({ url: `/api/browse?path=${encodeURIComponent(a || '')}`, verb: 'GET' }),
       'folder.pick': () => ({ url: '/api/pick', verb: 'POST', body: { multiple: a && a.multiple } }),
       'settings.update': () => ({ url: '/api/settings', verb: 'POST', body: a }),
+      // 可插拔模块 / Agent 统一 RPC（Electron 与 Demo 走同一 method 名）
+      'rpc': () => ({ url: '/api/rpc', verb: 'POST', body: { method: a, payload: b || {} } }),
       'window.control': () => null,
     };
     const fn = table[method];

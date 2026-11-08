@@ -317,6 +317,10 @@
         ? ['D:\\GitProjects\\edge-proxy']
         : ['D:\\GitProjects\\edge-proxy', 'D:\\GitProjects\\design-tokens', 'D:\\Workspace\\docs-site'];
       case 'settings.update': settings = { ...settings, ...(args[0] || {}) }; changed(); return settings;
+      case 'rpc': {
+        if (!globalThis.WBDemoKernel) throw new Error('演示内核尚未就绪');
+        return globalThis.WBDemoKernel.rpc(args[0], args[1] || {});
+      }
       case 'window.control': return { ok: true };
       default: throw new Error(`未知接口：${method}`);
     }
@@ -324,6 +328,7 @@
 
   window.DemoBackend = {
     invoke,
+    snapshot: getSnapshot,
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     init() { seedHistory(); for (const id of ['p1', 'p2']) { const p = find(id); if (p) startTimer(id, p); } },
   };

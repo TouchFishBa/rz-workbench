@@ -4,20 +4,32 @@
  * 事件： change(snapshot) · log(line) · state(payload) · logs-cleared(projectId)
  */
 const { EventEmitter } = require('node:events');
+const path = require('node:path');
 const { Store, StoreError, assertFolder } = require('./store');
 const { ProcessManager } = require('./processes');
 const { inspectFolder, browse, roots } = require('./parser');
-const { resolveDataFile } = require('./paths');
+const { resolveDataFile, defaultModulesDir } = require('./paths');
+const { createKernel, WBCore } = require('./modules');
 
 class Workbench extends EventEmitter {
-  constructor({ dataFile, migrateFrom = [], bufferSize } = {}) {
+  constructor({ dataFile, modulesDir, migrateFrom = [], bufferSize, seedSamples } = {}) {
     super();
-    // 桌面版 / Web 版共用同一数据文件，并自动迁移旧位置遗留数据
+    // 数据一律落在项目根目录 data/；桌面版 / Web 版共用，并自动迁移旧位置遗留数据
     this.dataFile = dataFile || resolveDataFile(migrateFrom);
+    this.modulesDir = modulesDir || (dataFile ? path.join(path.dirname(dataFile), 'modules') : defaultModulesDir());
     this.store = new Store(this.dataFile);
     this.pm = new ProcessManager({ bufferSize: bufferSize || this.store.data.settings.logBufferSize || 2000 });
     /** @type {null | () => Promise<string[]>} Electron 注入的系统目录选择器 */
     this.pickFolders = null;
+
+    // 可插拔模块内核：与旧项目数据并存，模块数据独立落在 <dataDir>/modules/
+    this.kernel = createKernel({
+      dataDir: this.modulesDir,
+      seedSamples,
+      adapters: { projects: this._projectsAdapter() },
+    });
+    this.registry = this.kernel.registry;
+    this.kernel.registry.on(() => this._changed());
 
     this.pm.on('log', (line) => this.emit('log', line));
     this.pm.on('logs-cleared', (p) => this.emit('logs-cleared', p));
@@ -185,7 +197,42 @@ class Workbench extends EventEmitter {
   supportsNativePicker() { return typeof this.pickFolders === 'function'; }
 
   updateSettings(patch) { const s = this.store.updateSettings(patch); this._changed(); return s; }
-  shutdown() { this.pm.stopAll(); }
+
+  // ---------- 可插拔模块：统一 RPC ----------
+  /** 所有模块访问 / Agent 对话 / 生命周期管理的唯一入口，恒返回 {success,data,error} */
+  async rpc(method, payload) {
+    return WBCore.RPC.handle(this.kernel, method, payload);
+  }
+
+  /** 把原有项目 Store 适配成符合 query/mutate/schema 规范的外部数据源 */
+  _projectsAdapter() {
+    const wb = this;
+    const def = require('./modules/defs/projects');
+    const schema = WBCore.Schema.normalize(def.schema, def);
+    return {
+      query(params) {
+        return WBCore.Errors.attempt(() => {
+          const rows = wb.getSnapshot().projects.map((p) => ({ ...p }));
+          const r = WBCore.Schema.applyQuery(rows, params || {}, schema);
+          return WBCore.Errors.ok({
+            items: r.items, total: r.total, moduleId: 'projects',
+            aggregate: r.aggregate, groups: r.groups,
+          });
+        });
+      },
+      mutate(action, payload) {
+        return WBCore.Errors.attempt(() => {
+          const p = payload || {};
+          if (action === 'create') return WBCore.Errors.ok(wb.createProject(p));
+          if (action === 'update') return WBCore.Errors.ok(wb.updateProject(typeof p === 'string' ? p : p.id, p.patch || p));
+          if (action === 'delete') return WBCore.Errors.ok(wb.deleteProject(typeof p === 'string' ? p : p.id));
+          return WBCore.Errors.fail('UNKNOWN_ACTION', `项目模块不支持 ${action} 操作`);
+        });
+      },
+    };
+  }
+
+  shutdown() { this.pm.stopAll(); this.kernel.destroy(); }
 }
 
 module.exports = { Workbench, StoreError };

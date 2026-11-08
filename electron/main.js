@@ -1,7 +1,7 @@
 'use strict';
 /** Electron 外壳：原生目录选择器 + IPC 路由 + 事件推送 */
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { Workbench, StoreError } = require('../core');
 
 let win = null;
@@ -68,6 +68,14 @@ const routes = {
   'folder.browse': (p) => wb.browse(p),
   'folder.pick': (opts) => wb.chooseFolders(opts),
   'settings.update': (patch) => wb.updateSettings(patch),
+  // 可插拔模块统一入口：方法名 + payload，由 Workbench.rpc 分发
+  'rpc': (method, payload) => wb.rpc(method, payload),
+  // 网址卡片：交给系统默认浏览器打开，等价于「新标签页打开」
+  'open.external': (url) => {
+    if (!/^https?:\/\//i.test(String(url || ''))) return { ok: false };
+    shell.openExternal(String(url));
+    return { ok: true };
+  },
   'window.control': (action) => {
     if (!win) return { ok: false };
     if (action === 'minimize') win.minimize();
@@ -91,6 +99,9 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // 「本地项目」模块用 iframe 嵌入 legacy.html；让 preload 也注入子框架，
+      // 否则 iframe 里拿不到 window.workbench，会退化成 Demo 演示数据。
+      nodeIntegrationInSubFrames: true,
     },
   });
   const startedAt = Date.now();
@@ -118,6 +129,8 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // 下面这个 C 盘路径只是「只读迁移源」：旧版遗留数据会被复制进项目 data/，
+  // 应用此后只读写项目根 data/，不再写入用户主目录。
   wb = new Workbench({ migrateFrom: [path.join(app.getPath('userData'), 'workbench.json')] });
 
   // 系统原生文件夹选择器：openDirectory 保证不能选文件
