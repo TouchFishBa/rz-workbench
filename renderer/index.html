@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LOCAL BENCH · 本地项目启动工作台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="titlebar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="8" fill="#FFF3DF" stroke="#2A231E" stroke-opacity=".12"/>
+          <g transform="translate(4.2 22.4) scale(0.0187)">
+            <g fill="#F2683C" stroke="#F2683C" stroke-width="28" stroke-linejoin="round">
+              <path d="M727-477Q727-414 693-363Q659-312 594-288L747 0L499 0L377-251L295-251L295 0L74 0L74-688L495-688Q569-688 621.50-659.50Q674-631 700.50-582.50Q727-534 727-477M502-468Q502-495 484-513Q466-531 440-531L295-531L295-404L440-404Q466-404 484-422.50Q502-441 502-468" transform="rotate(-5 410.5 0)"/>
+              <path d="M535-528L302-135L535-135L535 0L20 0L20-65L242-393L32-393L32-528Z" transform="rotate(4 1047.5 0) translate(770 0)"/>
+            </g>
+          </g>
+        </svg>
+        <span class="brand-word">LOCAL<b>BENCH</b></span>
+        <span class="brand-sub">本地项目启动工作台</span>
+      </div>
+
+      <label class="global-search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.6"/><path d="m13.2 13.2 4 4"/></svg>
+        <input id="globalSearch" type="search" placeholder="搜索项目、命令或路径" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </label>
+
+      <div class="titlebar-right">
+        <span class="demo-badge" id="demoBadge" hidden>演示数据</span>
+        <div class="runtime-chip" id="runtimeChip"><span class="pulse"></span><span>0 运行中</span></div>
+        <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色" aria-label="切换主题"></button>
+        <div class="win-controls" id="winControls">
+          <button data-win="minimize" aria-label="最小化">&#8722;</button>
+          <button data-win="maximize" aria-label="最大化">&#9633;</button>
+          <button data-win="close" class="win-close" aria-label="关闭">&#215;</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="side-head">
+          <span class="eyebrow">分类</span>
+          <button class="icon-btn tiny" id="addCategoryBtn" title="新建分类" aria-label="新建分类"></button>
+        </div>
+        <nav class="cat-nav" id="categoryNav" aria-label="项目分类"></nav>
+
+        <div class="side-rule"></div>
+        <div class="side-head"><span class="eyebrow">运行概览</span></div>
+        <div class="stats" id="stats"></div>
+
+        <div class="side-bottom">
+          <button class="side-link" id="analyzeBtn"><span>批量分析与整理</span><span aria-hidden="true">&#8599;</span></button>
+          <div class="storage"><span class="storage-dot"></span><span id="modeLabel">本地 JSON 存储</span></div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <section class="workspace">
+          <div class="workspace-head">
+            <div class="view-heading">
+              <div class="eyebrow" id="viewEyebrow">工作区 / 全部</div>
+              <h1 id="viewTitle">全部项目</h1>
+              <p id="viewSubtitle">登记本机项目，一键启动并实时查看输出。</p>
+            </div>
+            <div class="toolbar">
+              <div class="segmented" id="statusFilter" role="group" aria-label="状态筛选">
+                <button data-filter="all" class="is-active">全部</button>
+                <button data-filter="running">运行中</button>
+                <button data-filter="failed">异常</button>
+              </div>
+              <button class="btn btn-outline" id="singleBtn">选择文件夹登记</button>
+              <button class="btn btn-primary" id="batchBtn">批量登记</button>
+            </div>
+          </div>
+
+          <div class="list-head" id="listHead">
+            <span class="eyebrow">项目卡片</span><span class="hint">点击卡片查看实时日志</span>
+          </div>
+          <div class="project-list" id="projectList" role="list"></div>
+          <div class="empty" id="emptyState" hidden>
+            <svg viewBox="0 0 120 84" aria-hidden="true">
+              <rect x="2" y="10" width="52" height="62" rx="4" class="e-a"/>
+              <rect x="14" y="2" width="52" height="62" rx="4" class="e-b"/>
+              <path d="M26 24h28M26 34h28M26 44h17" class="e-line"/>
+              <circle cx="94" cy="42" r="21" class="e-c"/>
+              <path d="M94 32v20M84 42h20" class="e-line"/>
+            </svg>
+            <h2 id="emptyTitle">工作台还是空的</h2>
+            <p id="emptyText">选择一个本地项目文件夹即可登记。批量登记会读取 package.json、pyproject.toml 等文件，自动推断名称与启动命令。</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary" id="emptyBatchBtn">批量选择文件夹</button>
+              <button class="btn btn-outline" id="emptySingleBtn">单个登记</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="console" id="console" aria-label="实时日志控制台">
+          <header class="console-head">
+            <div class="console-id">
+              <span class="console-glyph" aria-hidden="true">&#9707;</span>
+              <span class="console-title">实时日志</span>
+              <span class="console-target" id="consoleTarget">未选择项目</span>
+              <span class="console-state" id="consoleState"></span>
+            </div>
+            <div class="console-tools">
+              <div class="stream-tabs" id="streamTabs" role="group" aria-label="日志流筛选">
+                <button data-stream="all" class="is-active">全部</button>
+                <button data-stream="stdout">输出</button>
+                <button data-stream="stderr">错误</button>
+              </div>
+              <label class="log-search">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.6"/><path d="m13.2 13.2 4 4"/></svg>
+                <input id="logSearch" placeholder="过滤日志" autocomplete="off" spellcheck="false">
+              </label>
+              <button class="console-btn" id="pauseBtn">暂停刷新</button>
+              <button class="console-btn is-on" id="scrollBtn">自动滚动</button>
+              <button class="console-btn" id="clearBtn">清空</button>
+              <button class="console-btn collapse-btn" id="collapseBtn" title="折叠 / 展开" aria-label="折叠或展开日志">&#8964;</button>
+            </div>
+          </header>
+          <div class="console-body" id="logBody" tabindex="0" role="log" aria-live="off"></div>
+          <footer class="console-foot">
+            <span id="logMeta">0 行 · 等待项目输出</span>
+            <span id="logHint"></span>
+          </footer>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-root" id="modalRoot" hidden>
+    <div class="modal-backdrop" data-close="1"></div>
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div>
+  </div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="icons.js"></script>
+  <script src="demo.js"></script>
+  <script src="api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

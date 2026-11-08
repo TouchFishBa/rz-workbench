@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Rz · 卡通标志规范</title>
+<style>
+  :root { --ink:#2A231E; --coral:#F2683C; --cream:#FFF3DF; --mint:#C7E9D5; --sun:#FFC94A; --line:#E1DACC; --muted:#6E675B; --paper:#F4F1EA; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:1000px; margin:0 auto; padding:56px 40px 96px; }
+  header { display:flex; align-items:flex-end; justify-content:space-between; gap:24px; padding-bottom:24px; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:15px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; }
+  .sub { color:var(--muted); font-size:13px; }
+  .hero { display:grid; grid-template-columns:1fr 1fr; margin-top:36px; border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  .hero > div { display:flex; align-items:center; justify-content:center; min-height:320px; }
+  .hero .light { background:#FBFAF7; }
+  .hero .dark { background:#221D19; }
+  .hero img { width:200px; height:200px; }
+  h2 { font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin:52px 0 16px; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  .cell { border:1px solid var(--line); border-radius:14px; background:#FBFAF7; padding:20px 14px; display:flex; flex-direction:column; align-items:center; gap:12px; }
+  .cell.dark { background:#221D19; border-color:#221D19; }
+  .cell span { font-size:12px; color:var(--muted); }
+  .cell.dark span { color:rgba(255,255,255,.6); }
+  .sizes { display:flex; align-items:flex-end; gap:30px; padding:26px; border:1px solid var(--line); border-radius:14px; background:#FBFAF7; }
+  .sizes figure { margin:0; display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .sizes figcaption { font-size:11px; color:var(--muted); font-family:ui-monospace,Consolas,monospace; }
+  .lockup { padding:34px; border:1px solid var(--line); border-radius:14px; display:flex; align-items:center; justify-content:center; }
+  .lockup.dark { background:#221D19; border-color:#221D19; margin-top:14px; }
+  .lockup img { height:86px; width:auto; }
+  .notes { margin:14px 0 0; color:var(--muted); font-size:13px; }
+  .notes li { margin:7px 0; }
+  code { font-family:ui-monospace,Consolas,monospace; font-size:12px; background:rgba(0,0,0,.05); padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div>
+      <h1>Rz</h1>
+      <div class="sub">卡通贴纸风 · 膨胀字 + 粗描边 + 高光</div>
+    </div>
+    <div class="sub">v2 · 2026-11</div>
+  </header>
+
+  <div class="hero">
+    <div class="light"><img src="rz-icon.svg" alt="Rz 图标 · 浅底"></div>
+    <div class="dark"><img src="rz-icon.svg" alt="Rz 图标 · 深底"></div>
+  </div>
+
+  <h2>配色</h2>
+  <div class="grid">
+    <div class="cell"><img src="rz-icon.svg" width="88" height="88" alt=""><span>奶油底 · 珊瑚字（默认）</span></div>
+    <div class="cell"><img src="rz-icon-mint.svg" width="88" height="88" alt=""><span>薄荷底</span></div>
+    <div class="cell"><img src="rz-icon-duo.svg" width="88" height="88" alt=""><span>双色 · z 用姜黄</span></div>
+    <div class="cell dark"><img src="rz-icon-plain.svg" width="88" height="88" alt=""><span>透明底 · 可叠任意背景</span></div>
+  </div>
+
+  <h2>尺寸</h2>
+  <div class="sizes">
+    <figure><img src="rz-icon.svg" width="128" height="128" alt=""><figcaption>128</figcaption></figure>
+    <figure><img src="rz-icon.svg" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
+    <figure><img src="rz-icon.svg" width="40" height="40" alt=""><figcaption>40</figcaption></figure>
+    <figure><img src="rz-icon.svg" width="24" height="24" alt=""><figcaption>24</figcaption></figure>
+  </div>
+
+  <h2>横向字标</h2>
+  <div class="lockup"><img src="rz-lockup.svg" alt="Rz 字标"></div>
+  <div class="lockup dark"><img src="rz-lockup.svg" alt="Rz 字标 · 深底"></div>
+
+  <h2>使用要点</h2>
+  <ul class="notes">
+    <li>最小 24px；更小尺寸请直接用 PNG，并把右上角星星去掉（缩小后会糊成点）。</li>
+    <li>描边固定为字高的 1.9%（13/688），整体放大缩小时不要单独改描边粗细。</li>
+    <li>高光只用一条，压在左上；不要加投影、渐变、发光。</li>
+    <li>双色版只允许 z 换色，R 始终是主色，否则两字母会分裂。</li>
+    <li>深色背景直接用同一份 SVG：圆角方块自带奶油底，不需要另做反白版。</li>
+  </ul>
+
+</div>
+</body>
+</html>

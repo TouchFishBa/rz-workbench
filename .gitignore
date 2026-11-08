@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/win-*.png
+data/*.json
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地工具状态 / 个人工作笔记，不进公开仓库
+.workbuddy/

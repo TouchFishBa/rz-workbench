@@ -1,0 +1,191 @@
+'use strict';
+/**
+ * Workbench 核心门面：所有传输层（Electron IPC / HTTP+SSE / 测试）共用的唯一 API。
+ * 事件： change(snapshot) · log(line) · state(payload) · logs-cleared(projectId)
+ */
+const { EventEmitter } = require('node:events');
+const { Store, StoreError, assertFolder } = require('./store');
+const { ProcessManager } = require('./processes');
+const { inspectFolder, browse, roots } = require('./parser');
+const { resolveDataFile } = require('./paths');
+
+class Workbench extends EventEmitter {
+  constructor({ dataFile, migrateFrom = [], bufferSize } = {}) {
+    super();
+    // 桌面版 / Web 版共用同一数据文件，并自动迁移旧位置遗留数据
+    this.dataFile = dataFile || resolveDataFile(migrateFrom);
+    this.store = new Store(this.dataFile);
+    this.pm = new ProcessManager({ bufferSize: bufferSize || this.store.data.settings.logBufferSize || 2000 });
+    /** @type {null | () => Promise<string[]>} Electron 注入的系统目录选择器 */
+    this.pickFolders = null;
+
+    this.pm.on('log', (line) => this.emit('log', line));
+    this.pm.on('logs-cleared', (p) => this.emit('logs-cleared', p));
+    this.pm.on('state', (payload) => {
+      const patch = { status: payload.status };
+      if (payload.status === 'running' || payload.status === 'starting') {
+        patch.lastStartedAt = Date.now();
+        patch.lastError = '';
+      }
+      if (payload.status === 'stopped' || payload.status === 'failed') {
+        patch.lastStoppedAt = Date.now();
+        patch.lastExitCode = payload.exitCode === undefined ? null : payload.exitCode;
+      }
+      if (payload.error !== undefined) patch.lastError = String(payload.error || '');
+      this.store.patchRuntime(payload.projectId, patch);
+      this.emit('state', payload);
+      this._changed();
+    });
+  }
+
+  _changed() { this.emit('change', this.getSnapshot()); }
+
+  getSnapshot() {
+    const snap = this.store.snapshot();
+    snap.projects = snap.projects.map((p) => ({
+      ...p,
+      runtimeStatus: this.pm.isRunning(p.id) ? p.status : (p.status === 'starting' ? 'stopped' : p.status),
+      pid: this.pm.running.get(p.id)?.pid || null,
+    }));
+    snap.runningCount = this.pm.runningIds().length;
+    snap.roots = roots();
+    return snap;
+  }
+
+  // ---------- 项目 ----------
+  createProject(input) {
+    const p = this.store.createProject(input);
+    this._changed();
+    return p;
+  }
+
+  updateProject(id, patch) {
+    const p = this.store.updateProject(id, patch);
+    this._changed();
+    return p;
+  }
+
+  deleteProject(id) {
+    if (this.pm.isRunning(id)) this.pm.stop(id);
+    this.store.deleteProject(id);
+    this.pm.clearLogs(id);
+    this._changed();
+    return { ok: true };
+  }
+
+  /** 批量登记：解析每个文件夹，跳过已登记路径 */
+  batchRegister(folders) {
+    if (!Array.isArray(folders) || folders.length === 0) {
+      throw new StoreError('请至少选择一个文件夹', 'EMPTY');
+    }
+    const existing = new Set(this.store.listProjects().map((p) => p.path.toLowerCase()));
+    const result = { created: [], skipped: [], failed: [] };
+    for (const folder of folders) {
+      let dir;
+      try {
+        dir = assertFolder(folder);
+        if (existing.has(dir.toLowerCase())) {
+          result.skipped.push({ path: dir, reason: '已登记' });
+          continue;
+        }
+        const info = inspectFolder(dir);
+        const category = this.store.listCategories().find((c) => c.name === info.categoryHint);
+        const project = this.store.createProject({
+          name: info.name,
+          description: info.description,
+          command: info.command,
+          path: dir,
+          categoryId: category ? category.id : null,
+        });
+        existing.add(dir.toLowerCase());
+        result.created.push(project);
+      } catch (err) {
+        result.failed.push({ path: String(folder), reason: err.message });
+      }
+    }
+    this._changed();
+    return result;
+  }
+
+  /** 批量信息分析：按分类 / 技术栈 / 可启动性汇总 */
+  analyze(ids) {
+    const all = this.store.listProjects();
+    const list = Array.isArray(ids) && ids.length ? all.filter((p) => ids.includes(p.id)) : all;
+    const cats = this.store.listCategories();
+    const byCategory = cats.map((c) => ({ id: c.id, name: c.name, count: list.filter((p) => p.categoryId === c.id).length }));
+    byCategory.push({ id: null, name: '未分类', count: list.filter((p) => !p.categoryId).length });
+    const stacks = {};
+    for (const p of list) {
+      const key = p.command.split(/\s+/)[0] || '未配置';
+      stacks[key] = (stacks[key] || 0) + 1;
+    }
+    return {
+      total: list.length,
+      running: list.filter((p) => this.pm.isRunning(p.id)).length,
+      failed: list.filter((p) => p.status === 'failed').length,
+      missingCommand: list.filter((p) => !p.command).length,
+      byCategory,
+      byCommand: Object.entries(stacks).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+    };
+  }
+
+  /** 批量归类 */
+  bulkCategorize(ids, categoryId) {
+    if (!Array.isArray(ids)) throw new StoreError('项目列表无效', 'INVALID');
+    let n = 0;
+    for (const id of ids) {
+      if (this.store.getProject(id)) { this.store.updateProject(id, { categoryId }); n++; }
+    }
+    this._changed();
+    return { updated: n };
+  }
+
+  // ---------- 分类 ----------
+  createCategory(input) { const c = this.store.createCategory(input); this._changed(); return c; }
+  updateCategory(id, patch) { const c = this.store.updateCategory(id, patch); this._changed(); return c; }
+  deleteCategory(id) { const r = this.store.deleteCategory(id); this._changed(); return r; }
+
+  // ---------- 进程 / 日志 ----------
+  startProject(id) {
+    const p = this.store.getProject(id);
+    if (!p) throw new StoreError('项目不存在', 'NOT_FOUND');
+    if (!p.command) throw new StoreError('该项目尚未配置启动命令，请先编辑', 'NO_COMMAND');
+    if (this.pm.isRunning(id)) return { ok: true, already: true };
+    this.store.patchRuntime(id, { lastError: '' });
+    const r = this.pm.start(p);
+    this._changed();
+    if (!r.ok) throw new StoreError(r.error, 'SPAWN_FAILED');
+    return r;
+  }
+
+  stopProject(id) { return this.pm.stop(id); }
+
+  restartProject(id) {
+    this.pm.stop(id);
+    return new Promise((resolve, reject) => {
+      setTimeout(() => {
+        try { resolve(this.startProject(id)); } catch (err) { reject(err); }
+      }, 350);
+    });
+  }
+
+  getLogs(id) { return this.pm.getLogs(id); }
+  clearLogs(id) { this.pm.clearLogs(id); return { ok: true }; }
+
+  // ---------- 文件夹 ----------
+  inspectFolder(folder) { return inspectFolder(folder); }
+  browse(folder) { return browse(folder); }
+  async chooseFolders(options) {
+    if (this.pickFolders) {
+      const picked = await this.pickFolders(options || {});
+      return picked || [];
+    }
+    return []; // Web 模式使用 browse() 的内置目录选择器
+  }
+  supportsNativePicker() { return typeof this.pickFolders === 'function'; }
+
+  updateSettings(patch) { const s = this.store.updateSettings(patch); this._changed(); return s; }
+  shutdown() { this.pm.stopAll(); }
+}
+
+module.exports = { Workbench, StoreError };
