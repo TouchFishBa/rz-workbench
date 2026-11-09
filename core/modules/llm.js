@@ -116,6 +116,128 @@
     };
   }
 
+  /**
+   * OpenAI 兼容端点的 SSE 增量累加器。
+   * 服务端返回 `data: {...}\n\n` 分片：delta.content 是逐字文本，
+   * delta.tool_calls 按 index 把 id / name / arguments 拼起来（arguments 是逐片字符串）。
+   * 一旦出现 tool_calls 就说明本轮是「工具调用轮」，模型偶尔先吐的半句解释不该推给用户，
+   * 因此停止推送文本并回调 onToolCalls，让前端把占位气泡换成「正在查询工作台…」。
+   */
+  function sseAccumulator(onDelta, onToolCalls, onReasoning) {
+    let text = '', reasoning = '', usage = null, finishReason = '';
+    let sawToolCalls = false, sawReasoning = false;
+    const calls = [];
+    const mergeCall = (index, patch) => {
+      const i = Number(index) || 0;
+      const cur = calls[i] || (calls[i] = { id: '', type: 'function', function: { name: '', arguments: '' } });
+      if (patch.id) cur.id = patch.id;
+      if (patch.type) cur.type = patch.type;
+      const fn = patch.function || {};
+      if (fn.name && !cur.function.name) cur.function.name = fn.name;
+      if (fn.arguments) cur.function.arguments += String(fn.arguments);
+    };
+    const pieceOf = (v) => {
+      if (Array.isArray(v)) {
+        return v.map((b) => (b && (typeof b === 'string' ? b : (b.type === 'text' ? b.text || '' : '')))).join('');
+      }
+      return typeof v === 'string' ? v : '';
+    };
+    return {
+      /** 喂入一帧（不含结尾的 \n\n） */
+      feed(frame) {
+        for (const line of String(frame || '').split('\n')) {
+          const s = line.trim();
+          if (!s.startsWith('data:')) continue;
+          const data = s.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          let j; try { j = JSON.parse(data); } catch { continue; }
+          if (j.usage) usage = j.usage;
+          const ch = (j.choices && j.choices[0]) || {};
+          if (ch.finish_reason) finishReason = ch.finish_reason;
+          const d = ch.delta || {};
+          for (const c of (d.tool_calls || [])) {
+            mergeCall(c.index, c);
+            if (!sawToolCalls) {
+              sawToolCalls = true;
+              if (typeof onToolCalls === 'function') { try { onToolCalls(); } catch { /* 回调不影响解析 */ } }
+            }
+          }
+          // Qwen3 / DeepSeek 等推理模型把思考过程放在 reasoning_content：
+          // 不混进回答正文，但要让前端知道「模型正在思考」，否则气泡会一直停在省略号。
+          if (d.reasoning_content !== undefined && d.reasoning_content !== null) {
+            const thought = pieceOf(d.reasoning_content);
+            if (thought) {
+              reasoning += thought;
+              if (!sawReasoning) {
+                sawReasoning = true;
+                if (typeof onReasoning === 'function') { try { onReasoning(); } catch { /* noop */ } }
+              }
+            }
+          }
+          if (d.content !== undefined && d.content !== null) {
+            const piece = pieceOf(d.content);
+            if (piece) {
+              text += piece;
+              if (!sawToolCalls && typeof onDelta === 'function') {
+                try { onDelta(piece); } catch { /* 回调不影响解析 */ }
+              }
+            }
+          }
+        }
+      },
+      result() {
+        return {
+          text, reasoning, usage, finishReason, sawToolCalls, sawReasoning,
+          toolCalls: calls.filter(Boolean),
+        };
+      },
+    };
+  }
+
+  /** 把 SSE 累加结果伪装成完整响应，复用既有 decode() / modelUsage()，避免两套解码逻辑漂移 */
+  function streamAsJson(s) {
+    return {
+      choices: [{ message: { content: s.text, tool_calls: s.toolCalls }, finish_reason: s.finishReason }],
+      usage: s.usage,
+    };
+  }
+
+  /** 整段文本形式的 SSE（少数代理忽略 stream 参数但仍吐 data: 帧） */
+  function parseSSEText(raw, onDelta, onToolCalls, onReasoning) {
+    const acc = sseAccumulator(onDelta, onToolCalls, onReasoning);
+    const frames = String(raw).replace(/\r\n/g, '\n').split('\n\n');
+    for (const f of frames) acc.feed(f);
+    return acc.result();
+  }
+
+  /** ReadableStream 逐块读取，UTF-8 边界用 TextDecoder 的 stream 模式处理 */
+  async function readSSEStream(res, onDelta, onToolCalls, onReasoning) {
+    if (!res.body || typeof res.body.getReader !== 'function') return null;
+    const reader = res.body.getReader();
+    const decoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+    const decode = (v) => decoder ? decoder.decode(v, { stream: true })
+      : (typeof Buffer !== 'undefined' ? Buffer.from(v).toString('utf8') : String(v));
+    const acc = sseAccumulator(onDelta, onToolCalls, onReasoning);
+    let buf = '';
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buf = (buf + decode(chunk.value)).replace(/\r\n/g, '\n');
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          acc.feed(buf.slice(0, cut));
+          buf = buf.slice(cut + 2);
+        }
+      }
+      if (decoder) buf += decoder.decode();
+      if (buf.trim()) acc.feed(buf);
+    } finally {
+      try { reader.releaseLock(); } catch { /* 某些 polyfill 没有 releaseLock */ }
+    }
+    return acc.result();
+  }
+
   class LLMClient {
     constructor(config) { this.config = Object.assign({}, DEFAULT, config || {}); }
 
@@ -271,7 +393,12 @@
       return { text: U.str(text), toolCalls: calls, usage: json.usage || null };
     }
 
-    /** 大脑的统一入口：中立消息 + 工具定义 → 中立结果 */
+    /**
+     * 大脑的统一入口：中立消息 + 工具定义 → 中立结果
+     *   options.onDelta(piece) —— 增量文本（仅 OpenAI 兼容端点、且服务端真返回 SSE 时生效）
+     *   options.onToolCalls()  —— 本轮转为工具调用，前端应撤销已推送的占位文本
+     * 未传 onDelta、或端点不返回 SSE（老版服务 / 代理）时自动退回一次性解析，行为与旧版完全一致。
+     */
     async chat(options) {
       const o = options || {};
       if (!this.isConfigured()) return { ok: false, code: 'LLM_NOT_CONFIGURED', error: NS.Errors.MESSAGES.LLM_NOT_CONFIGURED };
@@ -280,6 +407,8 @@
       const system = U.str(o.system);
       // 本地服务（llama.cpp / LM Studio）会用已加载的模型，model 字段可留空，补一个占位值即可
       const model = U.str(c.model) || 'local-model';
+      // Claude 是 content_block_delta、Ollama 是 NDJSON，协议不同；只对 OpenAI 兼容端点开流式
+      const wantStream = ep.kind === 'openai' && typeof o.onDelta === 'function' && o.stream !== false;
       let headers = { 'Content-Type': 'application/json' };
       let body;
       if (ep.kind === 'claude') {
@@ -301,20 +430,41 @@
       } else {
         if (c.apiKey) headers.Authorization = `Bearer ${c.apiKey}`;
         body = {
-          model, temperature: c.temperature, max_tokens: c.maxTokens, stream: false,
+          model, temperature: c.temperature, max_tokens: c.maxTokens, stream: wantStream,
           messages: this.encodeMessages(o.messages, system),
           ...(tools.length ? { tools: this.encodeTools(tools), tool_choice: 'auto' } : {}),
         };
       }
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), c.timeoutMs) : null;
+      let timer = ctrl ? setTimeout(() => ctrl.abort(), c.timeoutMs) : null;
       const t0 = Date.now();
       try {
         const res = await fetch(ep.url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined });
-        const raw = await res.text();
-        if (!res.ok) return { ok: false, code: 'LLM_ERROR', endpoint: ep.url, error: `HTTP ${res.status}：${raw.slice(0, 200)}` };
-        let json;
-        try { json = JSON.parse(raw); } catch { return { ok: false, code: 'LLM_ERROR', error: '模型返回不是 JSON' }; }
+        if (!res.ok) {
+          const raw = await res.text();
+          return { ok: false, code: 'LLM_ERROR', endpoint: ep.url, error: `HTTP ${res.status}：${raw.slice(0, 200)}` };
+        }
+        // timeoutMs 只覆盖「连上并拿到响应头」；流式长回复不能被 30 秒硬掐断
+        if (timer) clearTimeout(timer);
+        timer = ctrl ? setTimeout(() => ctrl.abort(), Math.max(c.timeoutMs, 180000)) : null;
+        const ct = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('content-type') || '') : '';
+        let json, streamed = false, streamInfo = null;
+        if (wantStream && /text\/event-stream/i.test(ct) && res.body) {
+          const s = await readSSEStream(res, o.onDelta, o.onToolCalls, o.onReasoning);
+          if (s) { json = streamAsJson(s); streamed = true; streamInfo = s; }
+        }
+        if (!json) {
+          const raw = await res.text();
+          try { json = JSON.parse(raw); }
+          catch {
+            // 少数代理忽略 stream 参数却仍吐 data: 帧：按 SSE 整段兜底解析
+            if (wantStream && /^\s*data:/m.test(raw)) {
+              const s = parseSSEText(raw, o.onDelta, o.onToolCalls, o.onReasoning);
+              json = streamAsJson(s);
+              streamed = true; streamInfo = s;
+            } else return { ok: false, code: 'LLM_ERROR', error: '模型返回不是 JSON' };
+          }
+        }
         const decoded = this.decode(json);
         const usage = modelUsage(ep.kind, json);
         const elapsedMs = Math.max(1, Date.now() - t0);
@@ -325,7 +475,8 @@
         const toolsIgnored = tools.length > 0 && !decoded.toolCalls.length;
         if (tools.length) this.toolSupport = toolsIgnored ? 'none' : 'supported';
         return {
-          ok: true, text: decoded.text, toolCalls: decoded.toolCalls, toolsIgnored,
+          ok: true, text: decoded.text, toolCalls: decoded.toolCalls, toolsIgnored, streamed,
+          reasoning: streamInfo ? streamInfo.reasoning : '',
           usage: decoded.usage, provider: c.provider, model, endpoint: ep.url,
           metrics: Object.assign({}, usage, { elapsedMs, generationMs, tokensPerSecond }),
         };

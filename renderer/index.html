@@ -5,8 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MY DESK · 个人工作台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FFF3DF'/%3E%3Ctext x='16' y='23' font-size='19' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%23F2683C'%3ER%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="shell.css">
+  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="shell.css?v=3">
+  <style>
+    /* 正文必须可选：外部样式表可能被 Chromium 缓存成旧版，这里用 !important 先兜底；
+       shell.js 启动时还会再注入一次同样的规则，双保险，避免「改了源码但窗口没重载」。 */
+    .view-body, .chat-scroll, .chat-msg, .chat-bubble, .chat-bubble *,
+    .data-table td, .data-table th, .panel-body, .hint, .preview-card, .preview-card * {
+      -webkit-user-select: text !important; user-select: text !important;
+    }
+    .chat-bubble { cursor: text !important; }
+    .chat-bubble button, .chat-bubble .btn { -webkit-user-select: none !important; user-select: none !important; }
+    /* 流式与复制按钮的关键样式也内联一份：即使外部 CSS 被缓存成旧版，新功能仍有基本外观 */
+    .chat-stream-text { white-space: pre-wrap; word-break: break-word; }
+    .chat-copy-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+      margin-left: 8px; padding: 0; border: 0; border-radius: 5px; background: transparent;
+      color: var(--text-3); cursor: pointer; opacity: .38; vertical-align: middle; }
+    .chat-msg:hover .chat-copy-btn { opacity: 1; }
+    .chat-bubble.is-streaming .chat-stream-text::after { content: ''; display: inline-block; width: 6px; height: 13px;
+      margin-left: 3px; vertical-align: -2px; border-radius: 1px; background: var(--accent);
+      animation: wb-caret 1s steps(2, start) infinite; }
+    @keyframes wb-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+  </style>
 </head>
 <body>
   <div class="app">
@@ -82,6 +102,11 @@
   <script src="../core/modules/modulegen.js"></script>
   <script src="../core/modules/tools.js"></script>
   <script src="../core/modules/reminder.js"></script>
+  <script src="../core/modules/workspace.js"></script>
+  <script src="../core/modules/audit.js"></script>
+  <script src="../core/modules/universe.js"></script>
+  <script src="../core/modules/permission.js"></script>
+  <script src="../core/modules/agentops.js"></script>
   <script src="../core/modules/llm.js"></script>
   <script src="../core/modules/agent.js"></script>
   <script src="../core/modules/rpc.js"></script>
@@ -98,6 +123,7 @@
   <script src="modules/life.js"></script>
   <script src="modules/generic.js"></script>
   <script src="modules/manager.js"></script>
+  <script src="modules/universe.js"></script>
   <script src="modules/settings.js"></script>
   <script src="shell.js"></script>
 </body>

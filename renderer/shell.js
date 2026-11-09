@@ -113,6 +113,7 @@
       : '<div class="hint" style="padding:8px">还没有启用的模块</div>';
     sys.innerHTML = [
       `<button class="mod-item ${state.view === 'manager' ? 'is-active' : ''}" data-go="manager"><span class="mod-icon">${UI.icon('puzzle')}</span><span class="mod-name">模块管理</span></button>`,
+      `<button class="mod-item ${state.view === 'universe' ? 'is-active' : ''}" data-go="universe"><span class="mod-icon">${UI.icon('grid')}</span><span class="mod-name">模块宇宙</span></button>`,
       `<button class="mod-item ${state.view === 'settings' ? 'is-active' : ''}" data-go="settings"><span class="mod-icon">${UI.icon('settings')}</span><span class="mod-name">设置</span></button>`,
     ].join('');
     tabs.innerHTML = [...ordered.slice(0, 4).map((m) => `<button class="${m.metadata.id === state.view ? 'is-active' : ''}" data-go="${UI.esc(m.metadata.id)}">${UI.esc(m.metadata.name.slice(0, 5))}</button>`),
@@ -125,11 +126,14 @@
     const head = $('viewHead');
     const mod = currentModule();
     const isSettings = state.view === 'settings';
-    const title = isSettings ? '设置' : state.view === 'manager' ? '模块管理' : mod ? mod.metadata.name : '个人 Agent 主控';
-    const eyebrow = (isSettings || state.view === 'manager') ? '工作台 / 系统' : mod ? `工作台 / ${mod.metadata.name}` : '工作台 / 助理';
+    const isUniverse = state.view === 'universe';
+    const title = isSettings ? '设置' : state.view === 'manager' ? '模块管理'
+      : isUniverse ? '模块宇宙' : mod ? mod.metadata.name : '个人 Agent 主控';
+    const eyebrow = (isSettings || state.view === 'manager' || isUniverse) ? '工作台 / 系统' : mod ? `工作台 / ${mod.metadata.name}` : '工作台 / 助理';
     const desc = isSettings ? '模型接入、数据备份与工作台偏好。'
       : state.view === 'manager' ? '启用 / 停用 / 卸载 / 升级 / 权限，以及用一句话创建新模块。'
-        : mod ? mod.metadata.description : '你的私人秘书助理';
+        : isUniverse ? '一切皆可模块：页面 / 数据 / 配置 / 能力 / 代码统一目录，变更可追溯、可回滚。'
+          : mod ? mod.metadata.description : '你的私人秘书助理';
     // Agent 首页只保留对话与输入区；旧项目界面自带标题栏，外层不再重复渲染标题
     const embedded = !!(mod && mod.metadata.ui === 'legacy');
     head.classList.toggle('is-hidden', state.view === 'agent' || embedded);
@@ -144,6 +148,7 @@
     let ui = 'generic';
     if (state.view === 'manager') ui = 'manager';
     else if (state.view === 'settings') ui = 'settings';
+    else if (state.view === 'universe') ui = 'universe';
     else if (mod) ui = mod.metadata.ui || 'generic';
     else ui = 'agent';
     const view = root.ModuleViews[ui] || root.ModuleViews.generic;
@@ -275,9 +280,32 @@
     });
   }
 
+  /**
+   * 运行时强制正文可选（幂等）。
+   * 之前只在 shell.css 写了 user-select:text，但已经开着的窗口、或打包进 asar 的旧样式表
+   * 不会因磁盘文件被修改而重载，结果就是「源码改了、界面照旧选不了」。
+   * 这里由 JS 注入 !important 规则：只要这份 JS 是新版，文本选择一定被放开。
+   */
+  function ensureTextSelection() {
+    const ID = 'wb-force-text-select';
+    if (document.getElementById(ID)) return;
+    const style = document.createElement('style');
+    style.id = ID;
+    style.textContent = [
+      '.view-body, .chat-scroll, .chat-msg, .chat-bubble, .chat-bubble *,',
+      '.data-table td, .data-table th, .panel-body, .hint, .preview-card, .preview-card * {',
+      '  -webkit-user-select: text !important; user-select: text !important;',
+      '}',
+      '.chat-bubble { cursor: text !important; }',
+      '.chat-bubble button, .chat-bubble .btn { -webkit-user-select: none !important; user-select: none !important; }',
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
   async function init() {
     try {
       await WB.init();
+      ensureTextSelection();
       bindGlobal();
       try {
         const snap = await WB.invoke('snapshot');
@@ -288,11 +316,14 @@
       await loadRegistry();
       try { state.identity = await rpc('agent.identity'); } catch { /* 身份不可用时使用默认名 */ }
       const hash = (location.hash || '').replace(/^#\/?/, '');
-      const valid = hash === 'manager' || hash === 'settings' || enabledModules().some((m) => m.metadata.id === hash);
+      const valid = hash === 'manager' || hash === 'settings' || hash === 'universe'
+        || enabledModules().some((m) => m.metadata.id === hash);
       state.view = valid ? hash : 'agent';
       refreshAll();
       WB.on((evt) => {
         if (!evt) return;
+        // 流式 token 由聊天页自己局部更新气泡，绝不能走 scheduleRefresh 整页重绘
+        if (evt.type === 'chat-stream') return;
         if (evt.type === 'reminder') { showReminder(evt.payload); return; }
         const mod = currentModule();
         if (mod && mod.metadata.ui === 'legacy') {

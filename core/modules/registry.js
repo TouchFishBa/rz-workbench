@@ -97,6 +97,7 @@
         try { this._install(rec.customDef, { custom: true }); } catch (err) { console.error('[registry] 恢复自定义模块失败', id, err); }
       }
       this._save();
+      this.applyOverrides();   // 重启后重新套用用户改过的模块名 / 说明
       return this.describeAll();
     }
 
@@ -208,6 +209,43 @@
       });
     }
 
+    /** 模块显示名 / 说明的覆盖配置（模块宇宙改名时写入，与宇宙记录同一事务） */
+    moduleOverrides() {
+      const v = St.readJson(this.adapter, 'module_overrides', {});
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    }
+    /**
+     * 把覆盖应用到运行时 metadata，并推 change 事件让侧边栏 / 模块管理页实时刷新。
+     * 自定义模块同步写回 customDef（重启不丢）；内置模块靠 bootstrap 重新应用。
+     */
+    applyOverrides() {
+      const ov = this.moduleOverrides();
+      const builtinDefs = NS.ModuleDefs || [];
+      // 先恢复到定义里的原值，再套用覆盖：否则撤销一条改名后，
+      // 运行时 metadata 会残留上一次覆盖的值，看起来「回滚没生效」。
+      for (const [id, mod] of this.modules) {
+        const builtin = builtinDefs.find((d) => d.metadata && d.metadata.id === id);
+        const rec = this.manifest.modules[id];
+        const base = builtin && builtin.metadata ? builtin.metadata
+          : (rec && rec.custom && rec.customDef && rec.customDef.metadata) || null;
+        if (!base) continue;
+        mod.metadata.name = U.str(base.name, 60) || mod.metadata.name;
+        mod.metadata.description = U.str(base.description, 300);
+      }
+      let n = 0;
+      for (const [id, patch] of Object.entries(ov)) {
+        const mod = this.modules.get(id);
+        if (!mod || !patch || typeof patch !== 'object') continue;
+        if (U.str(patch.name)) mod.metadata.name = U.str(patch.name, 60);
+        if (patch.description !== undefined) mod.metadata.description = U.str(patch.description, 300);
+        n += 1;
+      }
+      // 覆盖只存独立配置，不污染 customDef：这样「原始定义 + 覆盖」两层永远可分，
+      // 重启与回滚都从同一套基准重建。
+      this._changed('metadata', null);
+      return n;
+    }
+
     /** 全局开关：新模块是否自动注入示例数据（默认关闭） */
     setSeedSamples(enabled) {
       this.manifest.settings.seedSamples = !!enabled;
@@ -252,6 +290,16 @@
       if (!mod.permissions.write) return E.fail('PERMISSION_DENIED', `模块「${mod.metadata.name}」未开放写入权限`);
       if (ctx.actor === 'agent') {
         if (!mod.permissions.agentWrite) return E.fail('AGENT_WRITE_RESTRICTED');
+        // 模块宇宙模式：Agent 在当前用户 / 工作区内拥有最高 CRUD，由 PermissionGuard
+        // 统一裁决（仍受路径沙箱 + 审计事务约束）。fullAccess=false 时回落旧策略。
+        if (this.permissionGuard && this.permissionGuard.agentFull()) {
+          const g = this.permissionGuard.authorize({
+            actor: 'agent', action: method === 'mutate' ? U.str((params || {}).action) : method,
+            targets: [{ type: 'module', target: id, owner: '*' }],
+          });
+          if (!E.isOk(g)) return g;
+          return E.ok({ allowed: true });
+        }
         const action = method === 'mutate' ? U.str((params || {}).action) : '';
         if (!AGENT_ALLOWED_MUTATIONS.has(action)) {
           return E.fail('AGENT_WRITE_RESTRICTED', `Agent 不允许执行 ${action || method} 操作`);

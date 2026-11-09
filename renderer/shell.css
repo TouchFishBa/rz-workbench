@@ -356,7 +356,28 @@ body.sidebar-collapsed .side-collapse svg { transform: rotate(180deg); }
   -webkit-user-select: text; user-select: text;
 }
 .chat-bubble { cursor: text; }
-.chat-bubble .tag, .chat-bubble .btn, .chat-bubble button, .chat-bubble .preview-card { -webkit-user-select: none; user-select: none; }
+/* 变更预览卡里的说明/字段文字也要能复制；只把真正的按钮保留为不可选 */
+.chat-bubble .tag, .chat-bubble .btn, .chat-bubble button { -webkit-user-select: none; user-select: none; }
+
+/* ---------------- 流式输出与一键复制 ---------------- */
+.chat-bubble { position: relative; }
+.chat-stream-text { white-space: pre-wrap; word-break: break-word; }
+.chat-bubble.is-streaming .chat-stream-text::after {
+  content: ''; display: inline-block; width: 6px; height: 13px; margin-left: 3px;
+  vertical-align: -2px; border-radius: 1px; background: var(--accent);
+  animation: stream-caret 1s steps(2, start) infinite;
+}
+@keyframes stream-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+.chat-copy-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin-left: 8px; padding: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text-3);
+  cursor: pointer; opacity: .38; vertical-align: middle;
+  transition: opacity .15s ease, background .15s ease;
+}
+.chat-msg:hover .chat-copy-btn, .chat-copy-btn:focus-visible { opacity: 1; }
+.chat-copy-btn:hover { background: var(--surface-sunk); color: var(--text); }
+@media (hover: none) { .chat-copy-btn { opacity: .7; } }
 
 /* ---------------- 输入框粘贴图片 ---------------- */
 .chat-image-strip { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 0; }
@@ -390,6 +411,23 @@ body.sidebar-collapsed .side-collapse svg { transform: rotate(180deg); }
 .remind-row { padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--r-sm); background: var(--bg); }
 .remind-row b { display: block; font-size: 13px; color: var(--text); }
 .remind-row span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--text-3); }
+
+/* ---------------- 模块宇宙 ---------------- */
+.uni-wrap { display: flex; flex-direction: column; gap: var(--s4); }
+.uni-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); flex-wrap: wrap; }
+.uni-scope { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.uni-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.uni-attention { padding: var(--s3) var(--s4); border-left: 3px solid var(--accent); }
+.uni-att-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+.uni-att-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.uni-att-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); font-size: 11.5px; }
+.uni-att-row.is-err { border-color: var(--err); color: var(--err); }
+.uni-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--s4); }
+.uni-timeline { display: flex; flex-direction: column; gap: 5px; max-height: 320px; overflow-y: auto; }
+.uni-event { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 11.5px; }
+.uni-event.undo { background: var(--surface-sunk); }
+.uni-event.stable { background: var(--accent-soft); }
+@media (max-width: 1080px) { .uni-grid { grid-template-columns: 1fr; } }
 
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 1080px) {

@@ -105,11 +105,14 @@ async function run() {
   assert.ok(k2.registry.invoke('ledger', 'schema', {}, { actor: 'user' }).success, '停用后仍可查看元数据');
   assert.equal(k2.registry.enable('ledger').data.state, 'enabled', '启用');
   const payload = { amount: 10, type: 'expense', category: '餐饮' };
+  // 模块宇宙内核（agentFullAccess 默认开启）：Agent 在当前工作区 / 用户域内拥有全 CRUD，
+  // 写操作由 WorkspaceGuard 沙箱 + AuditService 事务保障，不再要求确认令牌。
+  // legacy 受限策略由 scripts/universe-test.js 的 agentFullAccess:false 用例覆盖。
   const noConfirm = k2.registry.invoke('ledger', 'mutate', { action: 'create', payload }, { actor: 'agent' });
-  assert.equal(noConfirm.error.code, 'CONFIRM_REQUIRED', 'Agent 写操作必须有确认');
+  assert.ok(noConfirm.success, '模块化内核：Agent 写无需确认令牌');
   assert.ok(k2.registry.invoke('ledger', 'mutate', { action: 'create', payload }, { actor: 'agent', confirmed: true }).success, '确认后允许');
   const forbidden = k2.registry.invoke('ledger', 'mutate', { action: 'delete', payload: { id: 'x' } }, { actor: 'agent', confirmed: true });
-  assert.equal(forbidden.error.code, 'AGENT_WRITE_RESTRICTED', 'Agent 删除被限制');
+  assert.notEqual(forbidden.error && forbidden.error.code, 'AGENT_WRITE_RESTRICTED', '模块化内核：Agent 删除动作不再被硬限制');
   k2.registry.setPermissions('ledger', { agentWrite: false });
   assert.equal(k2.registry.invoke('ledger', 'mutate', { action: 'create', payload }, { actor: 'agent', confirmed: true }).error.code, 'AGENT_WRITE_RESTRICTED', '关闭 Agent 写权限');
   k2.registry.setPermissions('ledger', { agentWrite: true });
@@ -198,7 +201,8 @@ async function run() {
   vm.createContext(sandbox);
   const order = ['errors', 'util', 'schema', 'storage', 'base',
     'defs/navigation', 'defs/ledger', 'defs/life', 'defs/agent', 'defs/projects',
-    'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder', 'llm', 'agent', 'rpc', 'index'];
+    'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder',
+    'workspace', 'audit', 'universe', 'permission', 'agentops', 'llm', 'agent', 'rpc', 'index'];
   for (const f of order) {
     const p = path.join(__dirname, '..', 'core', 'modules', f + '.js');
     vm.runInContext(fs.readFileSync(p, 'utf8'), sandbox, { filename: p });
@@ -353,9 +357,9 @@ async function run() {
   assert.ok(rFallback.fallback && rFallback.notice, '降级有明确提示，不伪装成 AI');
 
   const brainRpc = await WBCore.RPC.handle(k13, 'agent.brain', {});
-  assert.ok(brainRpc.success && brainRpc.data.toolCount === 7, 'agent.brain');
+  assert.ok(brainRpc.success && brainRpc.data.toolCount === 26, 'agent.brain（7 原工具 + 19 模块宇宙/身份工具）');
   const toolsRpc = await WBCore.RPC.handle(k13, 'agent.tools', {});
-  assert.ok(toolsRpc.success && toolsRpc.data.tools.length === 7, 'agent.tools');
+  assert.ok(toolsRpc.success && toolsRpc.data.tools.length === 26, 'agent.tools');
   ok('模型即大脑：工具层 / 三协议适配 / 多轮 AgentLoop / 写提案确认 / 失败降级');
 
   // ---- 14. 运行指标与模型预设（输入框工具栏的数据来源）----
@@ -497,11 +501,20 @@ async function run() {
   assert.equal(k18.agent._detectRename('改名叫小台'), '小台');
   assert.equal(k18.agent._detectRename('你叫什么名字'), null, '问名字不是改名');
   assert.equal(k18.agent._detectRename('今天花了多少钱'), null, '普通问句不误判');
+  // 用户实测：「你名字改成小爱同学」旧正则一个分支都不沾，模型只能嘴上答应
+  assert.equal(k18.agent._detectRename('你名字改成小爱同学'), '小爱同学', '「名字改成」句式命中');
+  assert.equal(k18.agent._detectRename('把名字改成小台'), '小台', '「把名字改成」句式命中');
+  assert.equal(k18.agent._detectRename('名字设为阿秘'), '阿秘', '「名字设为」句式命中');
+  assert.equal(k18.agent._detectRename('你叫什么'), null, '问句仍被排除');
+  assert.equal(k18.agent._detectRename('把 个人网站导航模块改成 爱分享'), null, '模块改名不误判成助理改名');
   assert.equal(k18.agent.setIdentity({ name: '小台', avatar: '台', avatarColor: 'c4' }).avatarColor, 'c4');
   const rn18 = await k18.agent.chat({ message: '你叫小爱同学', useLLM: false });
   assert.ok(rn18.identityUpdated && rn18.identityUpdated.name === '小爱同学', '对话改名返回身份');
   assert.ok(rn18.reply.includes('小爱同学'));
   assert.equal(k18.agent.identity().name, '小爱同学', '名字持久化');
+  const rn18b = await k18.agent.chat({ message: '你名字改成小爱同学', useLLM: false });
+  assert.ok(rn18b.identityUpdated && rn18b.identityUpdated.name === '小爱同学', '自然语言改名真的落盘，不是口头答应');
+  assert.equal((await WBCore.RPC.handle(k18, 'agent.identity', {})).data.name, '小爱同学', '设置页读到同一个新名字');
 
   k18.agent.saveProfile('本地模型', { provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8080', model: '' });
   const pr18 = k18.agent.profiles();
@@ -860,6 +873,138 @@ async function run() {
   assert.ok(/agent\.brainStatus/.test(set24) && !/lastCheck/.test(set24), '设置页状态读同一份内核缓存');
   assert.ok(/TOAST_LIMIT/.test(core24), 'toast 有去重与数量上限');
   ok('时间解析 / 建模块意图 / 动态状态 / 到点提醒 / 图片粘贴 / 状态看板 / 连接状态与 toast');
+
+  // ---- 25. 流式输出 / 助理改名工具 / 文本选择加固 ----
+  const http25 = require('node:http');
+  const seen25 = [];
+  let mode25 = 'sse';
+  const frame25 = (o) => `data: ${JSON.stringify(o)}\n\n`;
+  const srv25 = http25.createServer((req, res) => {
+    let raw = ''; req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body = {}; try { body = JSON.parse(raw); } catch { /* ignore */ }
+      seen25.push(body);
+      if (mode25 === 'plain') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: '一次性回答' } }], usage: { prompt_tokens: 1, completion_tokens: 3, total_tokens: 4 } }));
+        return;
+      }
+      // 少数代理会忽略 stream 参数却仍吐 SSE，但把 content-type 标成 JSON
+      res.writeHead(200, { 'Content-Type': mode25 === 'sse-as-json' ? 'application/json' : 'text/event-stream; charset=utf-8' });
+      if (mode25 === 'tools') {
+        const callStart = { index: 0, id: 'call_1', type: 'function', function: { name: 'query_module', arguments: '{"module_id":' } };
+        const callEnd = { index: 0, function: { arguments: '"ledger"}' } };
+        res.write(frame25({ choices: [{ delta: { content: '我来查一下' } }] }));
+        res.write(frame25({ choices: [{ delta: { tool_calls: [callStart] } }] }));
+        res.write(frame25({ choices: [{ delta: { tool_calls: [callEnd] } }] }));
+        res.write(frame25({ choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 2, completion_tokens: 5, total_tokens: 7 } }));
+        res.end('data: [DONE]\n\n');
+        return;
+      }
+      if (mode25 === 'reasoning') {
+        // Qwen3 / DeepSeek 这类推理模型：思考链走 reasoning_content，正文走 content
+        res.write(frame25({ choices: [{ delta: { role: 'assistant', content: null } }] }));
+        res.write(frame25({ choices: [{ delta: { reasoning_content: '用户' } }] }));
+        res.write(frame25({ choices: [{ delta: { reasoning_content: '要求介绍' } }] }));
+        res.write(frame25({ choices: [{ delta: { content: '我是助理。' } }] }));
+        res.write(frame25({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 6, total_tokens: 9 } }));
+        res.end('data: [DONE]\n\n');
+        return;
+      }
+      for (const piece of ['你好', '，我', '是流式', '输出。']) res.write(frame25({ choices: [{ delta: { content: piece } }] }));
+      res.write(frame25({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 8, total_tokens: 11 } }));
+      res.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise((r) => srv25.listen(0, '127.0.0.1', r));
+  const url25 = `http://127.0.0.1:${srv25.address().port}`;
+  const mk25 = () => new WBCore.LLM.LLMClient({ provider: 'llamacpp', serviceUrl: url25, model: '', maxTokens: 64 });
+  try {
+    const deltas25 = []; let resets25 = 0;
+    const r25 = await mk25().chat({
+      messages: [{ role: 'user', content: 'hi' }], system: '', tools: [],
+      onDelta: (t) => deltas25.push(t), onToolCalls: () => { resets25 += 1; },
+    });
+    assert.ok(r25.ok, 'SSE 流式请求成功');
+    assert.equal(r25.text, '你好，我是流式输出。', 'delta 拼成完整文本');
+    assert.equal(deltas25.join(''), '你好，我是流式输出。', '每个分片都推给前端');
+    assert.ok(deltas25.length >= 3, '确实是多次增量而非一次性返回');
+    assert.equal(r25.streamed, true, '标记本次为流式');
+    assert.equal(seen25[0].stream, true, '请求体带 stream:true（llama.cpp 无需任何启动参数）');
+    assert.equal(r25.metrics.completionTokens, 8, 'usage 从最后一帧取到');
+    assert.equal(resets25, 0, '纯文本轮不触发 reset');
+
+    mode25 = 'tools'; deltas25.length = 0; resets25 = 0;
+    const r25b = await mk25().chat({
+      messages: [{ role: 'user', content: '查数据' }], system: '',
+      tools: [{ name: 'query_module', description: 'x', parameters: { type: 'object' } }],
+      onDelta: (t) => deltas25.push(t), onToolCalls: () => { resets25 += 1; },
+    });
+    assert.equal(resets25, 1, '检测到 tool_calls 时回调 reset 撤销已推文本');
+    assert.equal(r25b.toolCalls.length, 1, '工具调用完整解析');
+    assert.equal(r25b.toolCalls[0].name, 'query_module');
+    assert.equal(r25b.toolCalls[0].arguments.module_id, 'ledger', '分片 arguments 拼成合法 JSON');
+    assert.equal(deltas25.join(''), '我来查一下', '工具轮前推的半句由前端 reset 清掉');
+
+    mode25 = 'reasoning';
+    let thoughts25 = 0; const body25 = [];
+    const r25e = await mk25().chat({
+      messages: [{ role: 'user', content: '介绍下自己' }], system: '', tools: [],
+      onDelta: (t) => body25.push(t), onReasoning: () => { thoughts25 += 1; },
+    });
+    assert.equal(thoughts25, 1, '推理模型的思考链只提示一次「正在思考」');
+    assert.equal(r25e.reasoning, '用户要求介绍', '思考链单独保留，不混进正文');
+    assert.equal(r25e.text, '我是助理。', '回答正文只取 delta.content');
+    assert.equal(body25.join(''), '我是助理。', '正文增量仍完整推送给前端');
+
+    mode25 = 'plain';
+    const r25c = await mk25().chat({ messages: [{ role: 'user', content: 'hi' }], system: '', tools: [], onDelta: () => {} });
+    assert.ok(r25c.ok && r25c.text === '一次性回答', '服务端不支持流式时自动降级为一次性解析');
+    assert.equal(r25c.streamed, false, '降级时标记为非流式');
+
+    mode25 = 'sse-as-json';
+    const r25d = await mk25().chat({ messages: [{ role: 'user', content: 'hi' }], system: '', tools: [], onDelta: () => {} });
+    assert.ok(r25d.ok && r25d.text === '你好，我是流式输出。', '代理误标 content-type 时按 SSE 整段兜底');
+
+    // RPC 层：回调由宿主注入，事件走独立 chat-stream 通道，不触发整页刷新
+    mode25 = 'sse';
+    const ev25 = [];
+    const k25 = createKernel({
+      adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false,
+      onEvent: (t, p) => { if (t === 'chat-stream') ev25.push(p); },
+    });
+    k25.agent.setConfig({ provider: 'llamacpp', serviceUrl: url25, model: '', maxTokens: 64 });
+    const chat25 = await WBCore.RPC.handle(k25, 'agent.chat', { message: '你好', stream: true, turnId: 'turn-25' });
+    assert.ok(chat25.success, '流式 RPC 仍返回完整 reply 供最终覆盖');
+    assert.ok(ev25.length >= 2, 'chat-stream 增量事件被推送');
+    assert.ok(ev25.every((e) => e.turnId === 'turn-25'), '事件带 turnId，多轮不串台');
+    assert.ok(ev25.every((e) => e.phase === 'delta'), '文本轮只推 delta');
+    let ev25b = 0;
+    const k25b = createKernel({
+      adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false,
+      onEvent: (t) => { if (t === 'chat-stream') ev25b += 1; },
+    });
+    k25b.agent.setConfig({ provider: 'llamacpp', serviceUrl: url25, model: '', maxTokens: 64 });
+    await WBCore.RPC.handle(k25b, 'agent.chat', { message: '你好' });
+    assert.equal(ev25b, 0, '老客户端不传 stream 时不推事件');
+
+    const ctx25 = {
+      universe: k25.universe, audit: k25.audit, permission: k25.permission,
+      guard: k25.guard, agent: k25.agent, actor: 'agent',
+    };
+    const id25 = WBCore.Tools.execute('set_agent_identity', { name: '小爱同学' }, ctx25);
+    assert.ok(id25.success, '模型有工具可真正修改助理身份');
+    assert.equal(k25.agent.identity().name, '小爱同学', '改名写入持久化配置');
+    assert.equal((await WBCore.RPC.handle(k25, 'agent.identity', {})).data.name, '小爱同学', '设置页读到同一个新名字');
+  } finally { srv25.close(); }
+
+  const read25 = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  assert.ok(/ensureTextSelection/.test(read25('renderer/shell.js')), '运行时注入文本选择样式，绕过旧 CSS 缓存');
+  assert.ok(/user-select: text !important/.test(read25('renderer/index.html')), 'HTML 内联样式兜底');
+  assert.ok(/chat-copy-btn/.test(read25('renderer/modules/agent.js')), '助手回复提供一键复制');
+  assert.ok(/appendDelta/.test(read25('renderer/modules/agent.js')), '聊天页局部增量渲染而非整页重绘');
+  assert.ok(/'chat-stream'/.test(read25('renderer/api.js')), 'Web 端订阅流式事件');
+  ok('流式输出 / 工具轮抑制 / 不支持时自动降级 / 事件通道 / 改名工具 / 文字可选与一键复制');
 
   console.log(`\n  模块架构测试：${passed}/${passed} 组全部通过`);
 }

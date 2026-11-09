@@ -121,7 +121,7 @@ function createWindow() {
 
   win.on('closed', () => { win = null; });
 
-  for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder']) {
+  for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream']) {
     wb.on(type, (payload) => {
       if (win && !win.isDestroyed()) win.webContents.send('wb:event', { type, payload });
     });

@@ -7,6 +7,32 @@
 ;(function (root) {
   const UI = root.UI, U = root.WBCore.Util;
   const chatState = { messages: null, lastUserText: '', identity: { name: '小秘', avatar: '秘', avatarColor: 'c1' } };
+  // 流式输出：同一时刻只允许一轮；turnId 用来把 SSE 增量事件对上正确的气泡，避免串台
+  let activeTurnId = null;
+  let unbindStream = null;
+
+  /** 复制文本：优先 Clipboard API，file:// / 非安全上下文下降级到 execCommand */
+  async function copyText(text) {
+    const s = String(text || '');
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(s);
+        return true;
+      }
+    } catch { /* 继续走降级路径 */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = s;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch { return false; }
+  }
 
   const PROVIDER_SHORT = {
     openai: 'OpenAI', claude: 'Claude', ollama: 'Ollama',
@@ -97,9 +123,13 @@
       ? `<div class="chat-cite"><span class="tag is-ok">已自动写入 · 未审批</span></div>` : '';
     const imgs = (msg.images || []).length
       ? `<div class="chat-images">${msg.images.map((src) => `<img class="chat-image" src="${UI.esc(src)}" alt="粘贴的图片">`).join('')}</div>` : '';
+    // 正文单独包一层 span：流式期间只改它的 textContent，不整页重绘；
+    // 再给助手回复配一个复制按钮，即使某些环境下拖选仍受限也能一键复制。
+    const copyBtn = (!isUser && !msg.streaming)
+      ? `<button class="chat-copy-btn" data-copy="${idx}" title="复制这条回复" aria-label="复制这条回复">${UI.icon('copy', 13)}</button>` : '';
     return `<div class="chat-msg ${isUser ? 'is-user' : ''}">
       <div class="chat-avatar ${isUser ? '' : 'avatar-' + color}" title="${UI.esc(isUser ? '我' : (id.name || '助理'))}">${avatarInner}</div>
-      <div class="chat-bubble">${warning}${UI.esc(msg.content)}${imgs}${autoTag}${cite}${trace}${extra}</div>
+      <div class="chat-bubble${msg.streaming ? ' is-streaming' : ''}">${warning}<span class="chat-stream-text">${UI.esc(msg.content)}</span>${copyBtn}${imgs}${autoTag}${cite}${trace}${extra}</div>
     </div>`;
   }
 
@@ -335,6 +365,53 @@
       const metricsEl = container.querySelector('#chatMetrics');
       UI.closeSelectMenus();
 
+      // ---------- 流式输出：只改最后一条气泡的文本节点，绝不整页重绘 ----------
+      function atBottom() {
+        return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+      }
+      function appendDelta(turnId, phase, text) {
+        if (!turnId || turnId !== activeTurnId || ctx.isStale()) return;
+        const i = chatState.messages.findIndex((m) => m.turnId === turnId);
+        if (i < 0) return;
+        const msg = chatState.messages[i];
+        const node = scroll.querySelector('.chat-bubble.is-streaming .chat-stream-text');
+        if (!node) return;
+        const stick = atBottom();
+        if (phase === 'reset') {
+          // 本轮转成工具调用：模型先吐的半句解释作废，换成进度提示
+          msg.content = '正在查询工作台…';
+          node.textContent = msg.content;
+        } else if (phase === 'reasoning') {
+          // Qwen3 / DeepSeek 等推理模型先吐思考链：不混进正文，只提示「正在思考」
+          if (msg.content === '…') {
+            msg.content = '正在思考…';
+            node.textContent = msg.content;
+          }
+        } else if (phase === 'delta') {
+          if (/^(…|正在查询工作台…|正在思考…)$/.test(msg.content)) {
+            msg.content = '';
+            node.textContent = '';
+          }
+          msg.content += String(text || '');
+          node.textContent += String(text || ''); // textContent 天然免 XSS
+        }
+        if (stick) scroll.scrollTop = scroll.scrollHeight;
+      }
+      function finishTurn(turnId, finalMsg) {
+        if (activeTurnId === turnId) activeTurnId = null;
+        const i = chatState.messages.findIndex((m) => m.turnId === turnId);
+        if (i >= 0) chatState.messages[i] = finalMsg;
+        else chatState.messages.push(finalMsg);
+      }
+      // 每次渲染只保留一个订阅：chat-stream 走独立通道，不会触发 shell 的整页刷新
+      if (typeof unbindStream === 'function') unbindStream();
+      unbindStream = root.WB && typeof root.WB.on === 'function'
+        ? root.WB.on((evt) => {
+          if (!evt || evt.type !== 'chat-stream') return;
+          const d = evt.payload || {};
+          appendDelta(d.turnId, d.phase, d.text);
+        }) : null;
+
       // ---------- 粘贴 / 拖拽图片：压缩成 dataURL，只随本轮请求发给模型 ----------
       let pendingImages = [];
       function paintImages() {
@@ -476,6 +553,14 @@
         scroll.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', () => doConfirm(Number(b.dataset.confirm))));
         scroll.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', () => doCancel(Number(b.dataset.cancel))));
         scroll.querySelectorAll('[data-create-module]').forEach((b) => b.addEventListener('click', () => openCreateModule(ctx, chatState.lastUserText)));
+        scroll.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+          const m = chatState.messages[Number(b.dataset.copy)];
+          if (!m) return;
+          const ok = await copyText(m.content || '');
+          UI.toast(ok ? '已复制' : '复制失败',
+            ok ? '这条回复已复制到剪贴板' : '请手动选中文字后按 Ctrl+C',
+            ok ? 'ok' : 'error');
+        }));
       }
       async function doConfirm(idx) {
         const msg = chatState.messages[idx];
@@ -525,9 +610,13 @@
       async function send(text) {
         const value = (text || '').trim();
         const images = pendingImages.slice();
-        if ((!value && !images.length) || ctx.isStale()) return;
+        if ((!value && !images.length) || ctx.isStale() || activeTurnId) return;
         chatState.lastUserText = value;
+        const turnId = 't' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
         chatState.messages.push({ role: 'user', content: value || '[图片]', images });
+        // 先放一个带光标的占位气泡；SSE 增量直接写进它，结束后用最终 reply 整体替换
+        chatState.messages.push({ role: 'assistant', content: '…', streaming: true, turnId });
+        activeTurnId = turnId;
         input.value = '';
         pendingImages = [];
         paintImages();
@@ -535,11 +624,12 @@
         ctx.setBusy(true);
         try {
           const r = await ctx.rpc('agent.chat', {
-            message: value, images,
-            // 历史只带文本，避免把大 base64 反复塞进每一轮请求
-            history: chatState.messages.slice(-10).map((m) => ({ role: m.role, content: m.content })),
+            message: value, images, stream: true, turnId,
+            // 历史只带文本且排除占位气泡，避免把大 base64 反复塞进每一轮请求
+            history: chatState.messages.filter((m) => !m.streaming).slice(-10)
+              .map((m) => ({ role: m.role, content: m.content })),
           });
-          chatState.messages.push({
+          finishTurn(turnId, {
             role: 'assistant', content: r.reply, citations: r.citations,
             preview: r.preview, suggestCreate: r.suggestCreate,
             toolTrace: r.toolTrace, mode: r.mode, toolWarning: r.toolWarning,
@@ -552,7 +642,7 @@
           }
           paintMetrics(r.metrics, r.mode);
         } catch (err) {
-          chatState.messages.push({ role: 'assistant', content: `刚才没接上：${err.message}。可以再说一次。` });
+          finishTurn(turnId, { role: 'assistant', content: `刚才没接上：${err.message}。可以再说一次。` });
           paintMetrics(null, 'offline');
         }
         ctx.setBusy(false);
@@ -584,5 +674,5 @@
 
   // 供「设置」页复用：模型配置弹窗，以及清空对话后重置内存会话
   root.openModelConfig = openModelConfig;
-  root.resetAgentChat = () => { chatState.messages = null; };
+  root.resetAgentChat = () => { chatState.messages = null; activeTurnId = null; };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

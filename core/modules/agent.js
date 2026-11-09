@@ -16,7 +16,7 @@
   const NS = (root.WBCore = root.WBCore || {});
   const E = NS.Errors, U = NS.Util, St = NS.Storage, T = NS.Tools;
 
-  function systemPrompt(registry, now, identity) {
+  function systemPrompt(registry, now, identity, addendum) {
     const name = identity && identity.name ? identity.name : '小秘';
     const today = U.startOfDay(now);
     const d = new Date(now);
@@ -49,6 +49,7 @@
       '',
       '当前已启用模块（由工作台注册中心实时生成）：',
       T.moduleSummary(registry),
+      addendum || '',
     ].join('\n');
   }
 
@@ -106,14 +107,20 @@
       St.writeJson(this.adapter, 'agent_write_mode', { mode: m });
       return m;
     }
-    /** 对话里起名：「你叫小爱同学」「以后叫你阿秘」「改名叫小台」 */
+    /**
+     * 对话里起名：「你叫小爱同学」「以后叫你阿秘」「改名叫小台」
+     * 「你名字改成小爱同学」「把名字改成 X」「名字设为 X」也必须命中 —— 旧正则要求「把」字
+     * 或「改名」连写，用户那句「你名字改成小爱同学」一个都不沾，模型便只能嘴上答应、实际没写盘。
+     */
     _detectRename(message) {
       const s = U.str(message);
       if (/(叫什么|啥名字|名字是|叫什么名|什么名字|名字吗)/.test(s)) return null; // 问名字不是改名
-      const m = s.match(/(?:你(?:以后)?(?:就)?叫|叫你|给你(?:起|取)(?:个)?名(?:字)?(?:叫)?|把(?:你的)?名字(?:改)?(?:成|叫)|改名(?:叫|为)?|以后(?:就)?叫)\s*([^\s，。！？,.!?、]{1,12})/);
+      // 明确提到模块/页面/字段的是「给模块改名」，交给 rename_module 工具，别抢过来改助理名
+      if (/(模块|页面|栏目|字段|按钮|标签页)/.test(s) && !/(助理|你的名字|你名字)/.test(s)) return null;
+      const m = s.match(/(?:你(?:以后)?(?:就)?叫|叫你|给你(?:起|取)(?:个)?名(?:字)?(?:叫)?|(?:把|将)?(?:你的?|助理的?)?名字(?:是|改|设|换|取|起)?(?:成|为|叫|作)|(?:把|将)?(?:你|助理)(?:的名字)?(?:改|设|换)(?:成|为|叫)|改名(?:叫|为|成)?|以后(?:就)?叫)\s*([^\s，。！？,.!?、]{1,12})/);
       if (!m) return null;
-      const name = m[1].replace(/^(你|做|为|叫|是|个|了)+/, '').trim();
-      if (!name || /^(什么|啥|吗|呢|吧|啊|多少|名字)/.test(name)) return null;
+      const name = m[1].replace(/^(你|做|为|叫|是|个|了|的)+/, '').trim();
+      if (!name || /^(什么|啥|吗|呢|吧|啊|多少|名字|模块|页面)/.test(name)) return null;
       return name;
     }
 
@@ -334,7 +341,16 @@
         moduleCount: this.registry.digest().length,
       });
     }
-    tools() { return T.definitions(this.registry); }
+    tools() {
+      const base = T.definitions(this.registry);
+      return NS.AgentOps ? base.concat(NS.AgentOps.definitions()) : base;
+    }
+    /** 模块宇宙的能力与边界说明，每轮请求动态生成 */
+    _promptAddendum() {
+      return NS.AgentOps ? NS.AgentOps.promptAddendum({
+        universe: this.universe, permission: this.permission, audit: this.audit,
+      }) : '';
+    }
     _configKey() {
       const c = this.llm.getConfig(false);
       return JSON.stringify([c.provider, c.baseUrl, c.serviceUrl, c.model, c.apiKey,
@@ -435,7 +451,12 @@
 
       for (let round = 0; round < maxRounds; round++) {
         out.rounds = round + 1;
-        const r = await this.llm.chat({ messages, tools, system: systemPrompt(this.registry, Date.now(), this.identity()) });
+        // 流式回调由传输层注入（同进程函数，不进 RPC payload）。带工具的一轮若转成
+        // tool_calls，llm 层会自动停止推文本并回调 onToolCalls，前端把占位换成「正在查询…」。
+        const r = await this.llm.chat({
+          messages, tools, system: systemPrompt(this.registry, Date.now(), this.identity(), this._promptAddendum()),
+          onDelta: o.onDelta, onToolCalls: o.onToolCalls, onReasoning: o.onReasoning, stream: o.stream,
+        });
         if (!r.ok) { lastError = { code: r.code, reason: r.error }; break; }
         if (r.toolsIgnored) sawToolsIgnored = true;
         if (r.metrics) {
@@ -461,6 +482,8 @@
         for (const call of r.toolCalls) {
           const res = T.execute(call.name, call.arguments, {
             registry: this.registry, datalayer: this.datalayer, generator: this.generator,
+            universe: this.universe, audit: this.audit, permission: this.permission,
+            guard: this.guard, agent: this, actor: 'agent',
           });
           const payload = T.resultForModel(res, call.name);
           out.toolTrace.push({
@@ -489,7 +512,8 @@
         try {
           const finalR = await this.llm.chat({
             messages: messages.concat([{ role: 'user', content: '请直接基于上面已经查到的信息，用简体中文给出结论；不要再调用任何工具，也不要输出 JSON。' }]),
-            tools: [], system: systemPrompt(this.registry, Date.now(), this.identity()),
+            tools: [], system: systemPrompt(this.registry, Date.now(), this.identity(), this._promptAddendum()),
+            onDelta: o.onDelta, onReasoning: o.onReasoning, stream: o.stream,
           });
           if (finalR.ok && U.str(finalR.text)) reply = U.str(finalR.text);
         } catch { /* 收尾失败仍走兜底文案 */ }

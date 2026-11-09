@@ -38,6 +38,7 @@
     gamepad: '<rect x="2.3" y="6.5" width="15.4" height="8" rx="3"/><path d="M6.3 9v3.2M4.7 10.6h3.2M13.4 9.8v.2M15 12v.2"/>',
     film: '<rect x="2.5" y="3.8" width="15" height="12.4" rx="1.4"/><path d="M6.2 3.8v12.4M13.8 3.8v12.4M2.5 10h15"/>',
     image: '<rect x="2.5" y="3.5" width="15" height="13" rx="2"/><circle cx="7" cy="8" r="1.4"/><path d="m3.5 14 4.2-4 3 2.7 2.6-2.3 3.2 3.6"/>',
+    copy: '<rect x="7.5" y="7.5" width="10" height="10" rx="2"/><path d="M15 7.5V5.8a2 2 0 0 0-2-2H5.8a2 2 0 0 0-2 2V13a2 2 0 0 0 2 2h1.7"/>',
     activity: '<path d="M2.5 10h3l2-5 3.4 10 2.2-5h4.4"/>',
     list: '<path d="M7 5.5h10M7 10h10M7 14.5h10M3.4 5.5h.2M3.4 10h.2M3.4 14.5h.2"/>',
     shield: '<path d="M10 2.6 16 5v4.4c0 3.6-2.4 6.2-6 8-3.6-1.8-6-4.4-6-8V5z"/><path d="m7.5 10 1.8 1.8 3.4-3.6"/>',

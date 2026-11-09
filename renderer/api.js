@@ -5,7 +5,7 @@
  *   web      → REST + SSE (server.js)
  *   demo     → 浏览器内存后端 (demo.js)
  * WB.invoke(method, ...args) 恒返回 data，失败抛 Error。
- * WB.on(fn) 接收 { type: change|log|state|logs-cleared, payload }
+ * WB.on(fn) 接收 { type: change|log|state|logs-cleared|reminder|chat-stream, payload }
  */
 (function () {
   // ---- iframe 兜底 ----
@@ -117,7 +117,7 @@
         window.workbench.on(emit);
       } else if (mode === 'web') {
         const es = new EventSource('/api/events');
-        for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder']) {
+        for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream']) {
           es.addEventListener(type, (e) => {
             try { emit({ type, payload: JSON.parse(e.data) }); } catch { /* ignore */ }
           });

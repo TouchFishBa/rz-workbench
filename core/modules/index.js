@@ -10,7 +10,8 @@
     const files = [
       'errors', 'util', 'schema', 'storage', 'base',
       'defs/navigation', 'defs/ledger', 'defs/life', 'defs/agent', 'defs/projects',
-      'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder', 'llm', 'agent', 'rpc',
+      'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder',
+      'workspace', 'audit', 'universe', 'permission', 'agentops', 'llm', 'agent', 'rpc',
     ];
     for (const f of files) require('./' + f + '.js');
   }
@@ -40,9 +41,39 @@
     const datalayer = new NS.DataLayer.UnifiedDataLayer(registry);
     const generator = new NS.ModuleGen.ModuleGenerator(registry);
     const intentEngine = new NS.Intent.IntentEngine(registry);
+
+    // ---- 模块宇宙：工作区沙箱 → 审计 → 统一模块模型 → 权限 → Agent 工具层 ----
+    const U = NS.Util;
+    const guard = new NS.Workspace.WorkspaceGuard({
+      root: U.str(o.workspaceRoot) || (NODE ? process.cwd() : '.'),
+      workspaceId: U.str(o.workspaceId) || 'default',
+      userId: U.str(o.userId) || 'local-user',
+      io: o.fileIO || new NS.Workspace.MemoryIO(),
+    });
+    if (Array.isArray(o.users)) for (const uid of o.users) guard.registerUser(uid, { workspaceId: guard.scope().workspaceId });
+    const audit = new NS.Audit.AuditService({ adapter, guard, registry });
+    const universe = new NS.Universe.Universe({ adapter, guard, audit, registry });
+    const permission = new NS.Permission.PermissionGuard({
+      guard, universe, audit, fullAccess: o.agentFullAccess !== false,
+    });
+    audit.permission = permission;
+    registry.permissionGuard = permission;
+
     const agent = new NS.Agent.AgentService({ registry, datalayer, generator, intent: intentEngine, adapter });
+    // 让 AgentService 能感知模块宇宙并在工具调用时把上下文传给 AgentOps
+    agent.guard = guard; agent.audit = audit; agent.universe = universe; agent.permission = permission;
+    // 宿主事件总线：提醒、流式 token 等「服务端 → 界面」事件共用一个出口；
+    // 测试沙箱没注入时降级为空函数，内核照常工作。
+    const hostEmit = typeof o.onEvent === 'function' ? o.onEvent
+      : typeof o.onReminder === 'function' ? o.onReminder
+        : typeof o.emit === 'function' ? o.emit : null;
+    const emit = (type, payload) => {
+      if (typeof hostEmit !== 'function') return;
+      try { hostEmit(type, payload); } catch { /* 事件失败不影响业务 */ }
+    };
     const kernel = {
       adapter, registry, datalayer, generator, intentEngine, agent,
+      guard, audit, universe, permission, emit,
       host: o.host || null,   // Node 宿主注入的能力（数据目录等），浏览器 Demo 为 null
       llm: agent.llm, manifest, WBCore: NS,
       reminders: null,
@@ -50,12 +81,15 @@
     };
     // 早期生成的自定义模块补「提醒时间 / 已过期状态 / 枚举默认值」，幂等、不动业务数据
     try { generator.ensureUpgrades(); } catch (err) { console.warn('[workbench] 模块结构升级失败', err && err.message); }
+    // 首次启动把现有真实模块登记进统一目录，并打下第一个稳定点
+    try {
+      const seeded = universe.seedSystem(registry);
+      universe.ensureRefIds();   // 老数据补业务模块 id 映射，幂等
+      if (seeded && !audit.stables().length) audit.markStable('初始基线', { actor: 'system' });
+    } catch (err) { console.warn('[workbench] 模块目录初始化失败', err && err.message); }
     // 某些宿主（旧版 Demo / 测试沙箱）可能没加载 reminder.js，内核不能因此崩掉
     kernel.reminders = NS.Reminder ? new NS.Reminder.ReminderService(kernel, {
-      emit: (type, payload) => {
-        const fn = typeof o.onReminder === 'function' ? o.onReminder : o.emit;
-        if (typeof fn === 'function') { try { fn(type, payload); } catch { /* 通知失败不影响扫描 */ } }
-      },
+      emit,
     }) : { scan: () => [], tick: () => [], upcoming: () => [], start() { return this; }, stop() { return this; } };
     // 定时器由宿主显式 start()：纯 Node 测试不挂定时器，进程能正常退出
     return kernel;

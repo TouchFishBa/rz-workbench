@@ -65,7 +65,7 @@ function broadcast(type, payload) {
   }
 }
 
-for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder']) {
+for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream']) {
   wb.on(type, (payload) => broadcast(type, payload));
 }
 

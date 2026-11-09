@@ -27,13 +27,18 @@ class Workbench extends EventEmitter {
     this.kernel = createKernel({
       dataDir: this.modulesDir,
       seedSamples,
+      workspaceRoot: path.resolve(__dirname, '..'),
+      workspaceId: 'default',
+      userId: 'local-user',
+      fileIO: this._workspaceFileIO(),
       adapters: { projects: this._projectsAdapter() },
       // 宿主能力（仅 Node 环境注入）：让三种传输层共用同一个数据目录 RPC
       host: {
         dataDirInfo: () => this.dataDirInfo(),
         setDataDir: (dir) => this.setDataDir(dir),
       },
-      // 到点提醒由内核扫描后经 Workbench 事件总线广播，三种传输层共用
+      // 内核事件统一经 Workbench 事件总线广播：提醒、流式 token 等三种传输层共用
+      onEvent: (type, payload) => this.emit(type, payload),
       onReminder: (type, payload) => this.emit(type, payload),
     });
     this.registry = this.kernel.registry;
@@ -57,6 +62,62 @@ class Workbench extends EventEmitter {
       this.emit('state', payload);
       this._changed();
     });
+  }
+
+  /**
+   * 模块宇宙的受控文件 IO。所有路径由 WorkspaceGuard 先做规范化与越界拒绝，
+   * 这里再做一次 resolve + realpath 双检（防符号链接逃逸），只在本项目根目录内读写。
+   * 渲染进程永远不直接接触 fs；Web / Electron 共用这一份宿主实现。
+   */
+  _workspaceFileIO() {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const root = path.resolve(__dirname, '..');
+    const realRoot = fs.realpathSync(root);
+    const abs = (rel) => {
+      const p = path.resolve(root, String(rel));
+      if (p !== root && !p.startsWith(root + path.sep)) throw new Error('路径越界');
+      try {
+        const real = fs.realpathSync(p);
+        if (real !== realRoot && !real.startsWith(realRoot + path.sep)) throw new Error('符号链接越界');
+      } catch (err) {
+        if (err && err.code !== 'ENOENT') throw err;   // 文件还不存在是正常的
+      }
+      return p;
+    };
+    return {
+      read(rel) {
+        try { return fs.readFileSync(abs(rel), 'utf8'); }
+        catch (err) { if (err.code === 'ENOENT') return null; throw err; }
+      },
+      write(rel, text) {
+        const p = abs(rel);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, String(text), 'utf8');
+        return true;
+      },
+      remove(rel) {
+        try { fs.unlinkSync(abs(rel)); return true; }
+        catch (err) { if (err.code === 'ENOENT') return false; throw err; }
+      },
+      exists(rel) { return fs.existsSync(abs(rel)); },
+      list(prefix) {
+        const base = prefix ? abs(prefix) : root;
+        const out = [];
+        const walk = (dir) => {
+          let entries = [];
+          try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+          for (const e of entries) {
+            if (['node_modules', '.git', 'dist', '.workbuddy'].includes(e.name)) continue;
+            const p = path.join(dir, e.name);
+            if (e.isDirectory()) walk(p);
+            else out.push(path.relative(root, p).replace(/\\/g, '/'));
+          }
+        };
+        try { if (fs.statSync(base).isDirectory()) walk(base); } catch { /* 目录不存在返回空 */ }
+        return out;
+      },
+    };
   }
 
   _changed() { this.emit('change', this.getSnapshot()); }

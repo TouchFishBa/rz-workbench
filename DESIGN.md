@@ -275,7 +275,7 @@ function assertFolder(value) {
 ### 4.4 安全边界
 
 - Electron：`contextIsolation: true` + `nodeIntegration: false`，preload 只暴露 `invoke` / `on`，渲染进程无法触碰 `fs` / `child_process`。
-- HTTP：静态文件 `path.resolve` 后校验前缀，防目录穿越；请求体上限 1 MB；仅监听 `127.0.0.1`。
+- HTTP：静态文件 `path.resolve` 后校验前缀，防目录穿越；请求体上限 12 MB（对话可粘贴图片）；仅监听 `127.0.0.1`。
 - 渲染层：所有用户字段经 `esc()` 转义后进入 `innerHTML`；日志文本一律用 `textContent` / 文本节点拼接，关键字高亮用 DOM `mark` 元素构造，杜绝日志内容触发 XSS。
 
 ### 4.5 三模式适配（`renderer/api.js`）
@@ -377,7 +377,7 @@ npm test           # 核心链路冒烟测试（4 组）
 `ModuleRegistry` 维护 manifest（`state / version / installedAt / permissions / customDef`），提供 `register / enable / disable / uninstall / upgrade / setPermissions / invoke`。所有模块访问都必须经过 `invoke` 做三重裁决：模块是否启用 → 方法是否允许 → 调用方（`user / agent / system`）是否有权限。
 
 - 停用：业务调用返回 `MODULE_DISABLED`，`schema / metadata / describe` 仍可查看；数据保留。
-- Agent 默认只读；写操作仅允许白名单 `create`，且必须由 `AgentService.confirm()` 带上一次性确认令牌；删除、修改、导入一律拒绝。
+- Agent 默认只读；写操作仅允许白名单 `create`，且必须由 `AgentService.confirm()` 带上一次性确认令牌；删除、修改、导入一律拒绝。**（这是 v2 策略；v3 模块宇宙内核见第 7 章，生产装配默认 `agentFullAccess:true`，传 `false` 可回落本策略）**
 - 内置模块禁止卸载，自定义模块卸载默认保留数据（`purge` 才清除）。
 - 升级自动递增版本并保留数据，自定义模块可在管理页编辑字段（结构升级）或删除。
 
@@ -397,7 +397,7 @@ npm test           # 核心链路冒烟测试（4 组）
 - **安全边界**：读工具经 `UnifiedDataLayer`（`actor=agent`）；写工具 `propose_write / propose_module` 只产出变更提案并中断循环，生成 `preview{token, changes[], warnings[]}`，用户确认后 `confirm(token, payload)` 才以 `confirmed:true` 落库。删除/修改/导入不暴露给模型。
 - **离线指令模式**：未配置模型或调用失败时，才降级到 `intent.js` 规则引擎（中文时间词、模块关键词、金额/URL 抽取），**不把模板回复伪装成 AI**。工具调用轨迹附在对应回复气泡下方。
 - **工具能力探测与防编造**：`llm.js::chat()` 请求带了 tools 却没拿到任何工具调用时标记 `toolsIgnored`，运行时学习 `toolSupport`；`testConnection()` 额外发一次带 probe 工具的请求，返回 `supported / none`。模型完全忽略工具且用户问的是数据查询/写入时，`AgentService` 返回 `toolWarning`，前端在气泡顶部渲染红色警示「下面的回答不是来自你的真实数据」，闲聊不打扰。对不支持原生 tools 但能听指令的模型，`decode()` 也接受纯文本 JSON 工具协议（`{"tool":"query_module","arguments":{...}}`），OpenAI 兼容端点与 Ollama 通用。设置页显示工具能力状态，检测到 `none` 时给出换模型建议。
-- **运行指标**：`llm.js` 把三种协议的 token 用量归一化为 `{ promptTokens, completionTokens, totalTokens, generationMs }`；Ollama 系用服务端 `eval_count / eval_duration` 得到精确纯生成 tok/s，OpenAI / Claude 用 `usage` ÷ 请求耗时得平均 tok/s。`AgentService` 跨多轮工具循环累加后返回 `metrics`，输入框右下角展示 `tok/s · tokens · 生成耗时`。离线模式与无用量时不显示，不估算、不伪造。当前为一次性返回（非流式），指标是本轮平均值。
+- **运行指标**：`llm.js` 把三种协议的 token 用量归一化为 `{ promptTokens, completionTokens, totalTokens, generationMs }`；Ollama 系用服务端 `eval_count / eval_duration` 得到精确纯生成 tok/s，OpenAI / Claude 用 `usage` ÷ 请求耗时得平均 tok/s。`AgentService` 跨多轮工具循环累加后返回 `metrics`，输入框右下角展示 `tok/s · tokens · 生成耗时`。离线模式与无用量时不显示，不估算、不伪造。流式输出下增量文本先到、指标仍在流结束后一次算出，因此指标是本轮平均值而非逐 token 实时值。
 - **模型预设**：`agent_profiles.json` 是唯一真相，`setConfig` 不再隐式登记；`agent.profiles` 直接读取列表与 `active`，输入框左下角下拉显示已保存配置（含实际端点）、离线路口与「管理模型…」，`agent.profile.select` 一键切换。状态点与「连接失败」文字由 `agent.brainStatus` 提供（内核按配置签名缓存 30 秒，设置页与输入框共用，不重复发请求），两个下拉均为 `UI.selectMenu` 主题化组件而非原生 `<select>`。
 
 `agent.brain` / `agent.tools` / `agent.testBrain` / `agent.profiles` / `agent.profile.select` 等 RPC 提供大脑状态、工具清单、连通性测试与预设切换；配置弹窗里可直接测试连接。
@@ -409,7 +409,7 @@ npm test           # 核心链路冒烟测试（4 组）
 - **时间不再错位**：`util.parseDateTime()` 把「明天早上9点」「后天下午3点」解析成本机本地时间戳；system prompt 给出本地时区与今天 / 明天 / 后天 00:00 的毫秒锚点，替换易误导的裸 UTC ISO。表单 `datetime-local` 空值不再偷填 `Date.now()`。早期因 UTC+8 偏移存成 17:00 的记录由 `ModuleGenerator._repairTimes()` 一次性纠正并补 `remindAt`。
 - **状态不写死**：`schema.coerce()` 遇到枚举外的新值不再报 `VALIDATION_ERROR`，而是返回 `extraOption`，由 `BaseModule` 调 `registry.extendEnumOptions()` 持久化进自定义模块 schema；新增第 7 个工具 `propose_module_schema` 让模型提案新增状态，确认后走 `generator.modify()`；模块管理页的 enum 字段也能直接编辑选项。前端 `generic.js` 按状态分栏渲染看板，动态新增的状态自动多一列。
 - **到点提醒**：新增 `core/modules/reminder.js`，`createKernel` 只装配、不自动起定时器，由 Node 宿主（Workbench）与 Demo 显式 `start()`，纯 Node 测试不残留定时器。已触发记录存 `agent_reminders.json`，不污染业务数据；`reminder` 事件经 Workbench 事件总线 → Electron IPC / SSE / DemoBackend 三通道推给前端，Electron 另发系统 `Notification`，页面内再弹一张提醒弹窗。截止时间已过且未完成的事项自动改成「已过期」。
-- **刷新与状态一致性**：`shell.js::scheduleRefresh()` 每次刷新前重新 `loadRegistry()`；`rpc.js` 对写操作统一广播 `changed`；设置页删掉自带的 `lastCheck` 缓存，只信内核 `agent.brainStatus`（补 in-flight 去重与更完整的配置签名）；`ui-core.js::toast()` 按内容去重并限制同屏 3 条。聊天正文显式声明 `user-select:text`，可框选复制。
+- **刷新与状态一致性**：`shell.js::scheduleRefresh()` 每次刷新前重新 `loadRegistry()`；`rpc.js` 对写操作统一广播 `changed`；设置页删掉自带的 `lastCheck` 缓存，只信内核 `agent.brainStatus`（补 in-flight 去重与更完整的配置签名）；`ui-core.js::toast()` 按内容去重并限制同屏 3 条。聊天正文显式声明 `user-select:text`，可框选复制。这一条曾出现「源码改了但界面照旧选不了」：已开着的窗口 / `app.asar` 里的旧样式表不会因磁盘文件变化而重载，因此改为三层兜底 —— `shell.css` 声明 + `index.html` 内联 `!important` + `shell.js::ensureTextSelection()` 运行时注入（幂等），并由 `chat-copy-btn` 提供不依赖拖选的一键复制（Clipboard API 失败时降级 `execCommand`）。真实 Chromium 探针验证过 computed `user-select: text` 与 `Selection.toString()` 均能取到文字。
 - **工具循环兜底**：连续 3 次完全相同的工具调用提前熔断；轮数耗尽且无最终文本时补发一次不带 tools 的收尾请求，避免本地小模型反复 `query_module` 后落到「我查了一下，但没能组织出回答」；兜底文案区分「查过但没总结」与「空回复」。
 - **图片输入**：输入框 `paste` / `drop` 读取图片并压缩成 dataURL（≤4 张），经 `agent.chat(images)` → `llm.encodeMessages()` 按 OpenAI `image_url` / Claude `image` base64 / Ollama `images` 三种协议编码；图片只随本轮请求发送，不落盘、不进对话历史。Web 模式请求体上限放宽到 12MB。
 
@@ -423,7 +423,7 @@ npm test           # 核心链路冒烟测试（4 组）
 - 「设置」页统一收纳模型接入、数据备份 / 恢复、示例数据开关、清空对话与主题切换，覆盖全部模块；每模块另有导入导出、清空示例；记账额外导出 CSV。Agent 首页只保留对话与输入框，输入框底部一行工具栏承载大脑切换、工具数与运行指标，不堆叠状态条、统计卡、引导横幅与待办提示；`.chat-compose { flex:none }` 与 `.chat-scroll { min-height:120px }` 保证矮窗口下输入框不被压缩裁切。
 - **旧界面嵌入去重**：`projects` 模块以 `legacy.html?embed=1` 挂载 iframe，`is-embed` 样式隐藏内层重复的品牌、主题按钮、窗口控制（`winControls`）、存储状态与冗余标题文字，只留「搜索 + 运行状态」一条 44px 工具条；外层同时隐藏该视图的标题栏并移除说明横幅。重复元素用 `display:none` 而非删除 DOM——`app.js` 仍绑定 `#themeBtn` / `#winControls` / `#modeLabel`，删节点会抛错。单独打开 `legacy.html`（不带参数）时仍是完整的独立旧界面。
 - **侧边栏折叠**：左上角按钮切换 `body.sidebar-collapsed`（`.shell` 由 240px 收到 64px，隐藏文字/计数/徽标只留 `.mod-icon`），状态存 `localStorage['wb_sidebar_collapsed']`；窄屏 <880px 本来就是图标态，<768px 侧边栏整体隐藏时按钮随之不可见。
-- **助理身份**：`agent_identity.json` 存 `{ name, avatar, avatarColor }`，`agent.identity` / `agent.identity.set` 读写；`_detectRename()` 在对话里识别「你叫 X / 以后叫你 X / 改名叫 X」（排除「你叫什么名字」这类问句），名字注入 `systemPrompt()`，并同步到侧边栏模块名、气泡头像与 6 套内联配色（`.avatar-c1..c6`）。这是工作台配置，不是模型的长期记忆。
+- **助理身份**：`agent_identity.json` 存 `{ name, avatar, avatarColor }`，`agent.identity` / `agent.identity.set` 读写；`_detectRename()` 在对话里识别「你叫 X / 以后叫你 X / 改名叫 X / 你名字改成 X / 名字设为 X」（排除「你叫什么名字」这类问句，也排除含「模块 / 页面」的模块改名），名字注入 `systemPrompt()`，并同步到侧边栏模块名、气泡头像与 6 套内联配色（`.avatar-c1..c6`）。这是工作台配置，不是模型的长期记忆。
 - **多套模型配置（列表是唯一真相）**：`agent_profiles.json` 存 `{ active, list[] }`，每项含稳定 `custom_*` id、完整配置与实际请求端点。`setConfig` **只改当前生效的大脑与 `agent_config.json`，绝不增删列表**——旧版在这里按 `provider:model` 隐式 upsert，导致编辑 / 测试连接 / 切换配置都按新内容追加一份，删除后又会被写回来。列表只由 `saveProfile / updateProfile / removeProfile / switchProfile` 显式维护：编辑原地更新同一 id（名称随模型名同步）、删除正在使用的一份时同步把实时大脑切到新的 active（无剩余则离线）、切换只改 `active`。构造阶段仅当 `agent_profiles.json` **不存在**时迁移旧单份配置，用户主动删空后重启不会复活。`_profiles()` 做一次性规范化：清理旧版派生 id 的重复项、换成稳定 id、修复 active 指向（显式保存的配置不动，幂等）。设置页用 radio 卡片展示，输入框左下角下拉共用同一份数据。
 - **图片头像与写入权限**：`agent_identity.avatarData` 存压缩后的 `data:image/...`（≤300KB，前端 canvas 裁成 128×128 JPEG），设置页右侧为可点击上传的头像预览，气泡头像同样渲染 `<img>`；非图片数据被内核拒绝。`agent_write_mode.json` 存 `confirm | auto`，输入框工具栏的 `.perm-select` 切换；`auto` 时 `chat()` 对模型提案与离线兜底提案都直接 `confirm({token, silent:true})` 落库（`silent` 避免重复写历史），返回 `autoApplied` 供气泡标注「已自动写入」。配置编辑走 `agent.profile.get`（密钥掩码）/ `agent.profile.update`（掩码不覆盖原值、正在使用时立即应用）。
 - **自选数据目录**：`workbench.path.json`（项目根，仅存指针）由 `paths.js` 的 `defaultDataDir()` 读取，优先级 `WORKBENCH_DATA_DIR` > 用户选择 > 项目 `data/`。Node 宿主通过 `createKernel({host})` 注入 `dataDirInfo/setDataDir`，由 `system.dataDir` / `system.dataDir.set` 两个 RPC 暴露，三条传输层共用；`setDataDir` 校验绝对路径与可写性后，**只复制** `workbench.json` 与 `modules/*.json` 到新目录（不覆盖、不删源），实例仍用旧目录直到重启；浏览器 Demo 无 host，返回 `supported:false`。
@@ -450,4 +450,93 @@ npm test           # 核心链路冒烟测试（4 组）
 | `scripts/module-test.js` | 23 组架构测试（接口 / 生命周期 / 权限 / 意图 / 生成 / 持久化 / 同构 / 数据目录 / 示例策略 / 模型大脑 / 运行指标与预设 / 弹窗回调顺序 / 本地模型端点 / 工具能力探测 / 身份与多配置 / 图片头像与写入权限 / 新建配置与多笔写入 / 日志内容判级与无感刷新 / 配置编辑去重与删除不复活 / 状态缓存与主题下拉与 iframe 转发） |
 
 **iframe 桥接坑**：`renderer/legacy.html` 被工作台以 iframe 嵌入时，Electron 默认不把 preload 注入子框架，旧页面拿不到 `window.workbench` 会退化成 `demo` 模式，显示出 `demo.js` 里的 8 个模拟项目而不是真实登记的项目。修复为两层：`electron/main.js` 开启 `nodeIntegrationInSubFrames: true`；`renderer/api.js` 在检测到父页面已有真实 `WB` 时直接复用父页面实例（`invoke` / `on` / `mode` 全量代理）。两种运行形态都已实测：iframe 的 `body.dataset.mode` 为 `electron` / `web`，演示徽标隐藏，项目数为 `data/workbench.json` 里的真实条数。**另一个坑**：preload 注入子框架只解决了「能调用」，`webContents.send` 的事件仍然只到主框架；所以后端事件由主框架 `postMessage` 转发，嵌入态不再自行订阅（详见 1.3 无感状态更新）。
+
+---
+
+## 7. 模块宇宙 · Agent 驱动的模块化工作台（v3）
+
+> 参考 DeepSeek Harness（`github.com/deepseek-ai/deepseek-harness`）的 Cordis 内核与 arXiv:2608.25512《A Programming Paradigm for Spatiotemporal Composability》。三根柱子与本项目实现的对应关系：
+>
+> | 论文 / Cordis 概念 | 本项目落点 |
+> |---|---|
+> | 时间可组合：副作用 Γ → Γ × (Γ → Γ)，逆函数按 LIFO 累积回收 | `audit.js` 写前 `before` 快照、事务失败逆序恢复、`undo` / `rollback` |
+> | 空间可组合：依赖声明、反应式激活/去激活、UNLOADING 守卫 | `universe.js` 的 `deps` 图、循环检测、删除时依赖方级联 `disabled` |
+> | append-only trajectory，可检索 / 重放 / resume | `universe_audit.json` FNV 哈希链 + `verify_audit` + 独立 CLI |
+> | 余效应隔离（多租户 / 沙箱） | `workspace.js` 的 `userId` + `workspaceId` 隔离域 |
+> | 余效应拦截（文件系统依赖携带路径白名单） | `WorkspaceGuard.assertWritable` + 宿主 `_workspaceFileIO` 双检 |
+
+### 7.1 分层与装配顺序
+
+```
+core/modules/
+  workspace.js   WorkspaceGuard：路径规范化 / 越界拒绝 / 用户与工作区隔离 / 可注入 IO
+  audit.js       AuditService：哈希链 / 快照 / 事务 / undo / rollback / 稳定点
+  universe.js    Universe：七类模块的统一模型 / 依赖图 / 代码引用抽取
+  permission.js  PermissionGuard：Agent 全权限裁决（沙箱内最高 CRUD）
+  agentops.js    AgentOps：18 个感知与写工具 + systemPrompt 能力与边界说明
+```
+`core/modules/index.js::createKernel()` 按 `guard → audit → universe → permission → agentops` 装配；`audit.permission` 反向注入实现纵深防御；`registry.permissionGuard` 让业务模块的 actor 裁决也走同一套边界；`agent.{guard,audit,universe,permission}` 挂载给 AgentService。首次启动 `universe.seedSystem(registry)` 把现有真实模块登记进统一目录并 `markStable('初始基线')`。`agentFullAccess` 默认 `true`，传 `false` 回落 v2 受限策略。
+
+### 7.2 统一模块记录
+
+```jsonc
+{
+  "id": "um_<slug>_<uid>", "kind": "page|data|config|capability|code|composite|workspace",
+  "name": "周报看板", "description": "用户可自由指定的说明文本",
+  "owner": "local-user | *", "workspaceId": "default",
+  "status": "enabled|disabled|deleted", "version": 1,
+  "deps": ["um_sys_agent"],          // 空间可组合：依赖声明
+  "files": ["renderer/modules/weekly.js"],
+  "schema": null, "config": {}, "layout": {}, "capability": {},
+  "tags": [], "createdAt": 0, "updatedAt": 0, "createdBy": "user",
+  "history": [{ "at": 0, "action": "create|update|delete|restore|deactivate", "by": "user" }]
+}
+```
+接口：`create / list(query) / get / update / rename / remove(软删除) / restore / compose / deps / dependents / graph / codeRelations / stats / seedSystem / ensureRefIds / resolveId`。所有写经 `AuditService.apply` 的 `doc` 事务（整份 `universe.json` 的 before/after），因此模块目录本身也能被撤销与回滚。`codeRelations()` 用正则抽取 `require('x')` / `import ... from 'x'`，映射到已登记模块的 `files`，形成 `import` / `external` 边。
+
+**双 ID 空间桥接（重要）**：业务注册中心用 `navigation`，宇宙目录用 `um_sys_navigation`。系统记录带 `refId` 指向业务模块 id；`resolveId()` 接受宇宙 id / 业务 id / 显示名称三种标识，`ensureRefIds()` 在启动时幂等迁移老数据。若只改宇宙记录，侧边栏读的 `registry.metadata.name` 不会变，表现为「改了没反应」。因此 `update/rename` 对 `refId` 记录额外生成一份 `module_overrides.json` 的 doc op，与宇宙记录**同一事务**提交；`AuditService` 在 apply/undo/rollback 后调 `registry.applyOverrides()`，它先把所有模块元数据恢复到定义原值、再套用覆盖（保证撤销不残留），并 `_changed()` 推事件刷新侧边栏。覆盖只存独立配置、不污染 `customDef`，所以「原始定义 + 覆盖」两层始终可分，重启与回滚都从同一基准重建。
+
+### 7.3 权限矩阵
+
+| 角色 | 作用域 | 读 | create | update | delete | import | 写文件 |
+|---|---|---|---|---|---|---|---|
+| `system` | 内核自检 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `user`（前端） | 当前用户 + 工作区 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓（经沙箱） |
+| `agent`（full，生产默认） | 当前用户 + 工作区 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓（经沙箱） |
+| `agent`（legacy） | 同上 | ✓ | 需确认令牌 | ✗ | ✗ | ✗ | ✗ |
+
+**任何角色都绕不过**的硬边界：绝对路径 / 盘符 / UNC / `..` / URL 编码绕过 / NUL → `PATH_ESCAPE_DENIED`；改写 `universe_audit*` / `universe_snap_*` → `AUDIT_PROTECTED`；跨用户 → `CROSS_USER_DENIED`；跨工作区 → `CROSS_WORKSPACE_DENIED`；用户显式关闭 `agentWrite` → `AGENT_WRITE_RESTRICTED`。渲染进程只通过 `preload` 的 `invoke/on` 访问主进程，`RPC.handle` 是方法白名单；文件 IO 只在 Node 宿主里，做 `path.resolve` 前缀 + `fs.realpathSync` 双检（防符号链接逃逸）。
+
+用户隔离通过 `universe.users / addUser / setUser` RPC 暴露，**仅前端用户通道可用**；Agent 没有切换用户的工具，无法绕过 owner 校验。审计快照里也记录 `scope`，CLI 撤销时会拒绝跨用户 / 跨工作区的变更。
+
+### 7.4 审计与回滚状态机
+
+```
+begin → 校验(权限 + 路径) → 写快照 snap_<changeId> → 逐 op 执行
+  ├─ 任一步失败 → LIFO 恢复已执行 op → 删除快照 → TRANSACTION_FAILED（不入链）
+  └─ 全部成功 → append 一条 change 事件（FNV 哈希链）→ 返回 changeId
+```
+事件是 append-only：`undo` / `rollback` / `mark_stable` 都**追加新事件**，绝不修改旧事件，否则哈希链断裂。`verifyChain()` 同时校验 `prevHash + core` 的哈希与事件正文（防止只改 `reason` 保留 hash 的篡改）。回滚模式：`undo(changeId)`、`rollback({steps})`、`rollback({toSeq})`、`rollback({toStable:true})`；`markStable(label)` 记录当前 seq。`scripts/rollback.js` 完全自包含（不 require 项目任何模块），在应用无法启动时仍能读审计链与快照恢复文件。
+
+### 7.5 自定义工作台流程与三端形态
+
+用户自然语言 → `systemPrompt`（12 条业务规则 + `_promptAddendum()` 的模块宇宙说明）→ 模型调用 26 个工具之一 → `tools.js::execute` 的 default 分支委托 `AgentOps.execute` → 权限裁决 → 事务 → 审计 → 回填 `changeId`。写操作不再需要人工确认，安全性由「沙箱 + 事务 + 可回滚」替代。管理页 `renderer/modules/universe.js` 提供模块目录、内联 SVG 依赖图、审计时间线、首屏导出/导入备份与一键回滚；渲染函数互不调用，统一由 `refreshAll()` 调度。
+
+**流式输出链路**：前端 `send()` 生成 `turnId` 并先插入一条 `.is-streaming` 占位气泡 → `agent.chat({stream:true, turnId})` → `rpc.js` 从 `kernel.emit`（宿主 `onEvent` 注入的同进程函数，不能进 RPC payload）构造 `onDelta / onToolCalls / onReasoning` → `llm.js` 带 `stream:true` 请求并逐帧解析 SSE → `chat-stream` 事件经 Electron `wb:event` / Web SSE / Demo `emit` 三种通道到界面 → `appendDelta()` 只改最后一条气泡的 `.chat-stream-text` 文本节点 → Promise resolve 后 `finishTurn()` 用完整 `reply` 覆盖并 `paint()` 一次补齐引用与工具轨迹。事件带 `turnId`，多端广播也不会串台；`chat-stream` 绝不能复用 `change`（会触发 `scheduleRefresh`，使 `ctx.isStale()` 失效并冲掉正在输入的草稿）。超时策略：`timeoutMs` 只覆盖「连上并拿到响应头」，流式期间放宽到 ≥180s，避免长回复被 30 秒掐断。
+
+| 形态 | 文件 IO | 事件通道 |
+|---|---|---|
+| Electron | `core/index.js::_workspaceFileIO()`（真实 fs，项目根） | IPC `wb:invoke('rpc', ...)` |
+| Web | 同一份 Workbench 宿主实现 | REST `/api/rpc` + SSE |
+| Demo / 测试 | `WorkspaceGuard.MemoryIO`（内存） | `DemoBackend` / 直接调用 |
+
+打包成 exe 后 `resources/app.asar` 只读，`write_file` 会失败并自动事务回滚；代码改写面向开发态。
+
+### 7.6 验证用例与冒烟清单
+
+`scripts/universe-test.js`（12 组，`npm run test:universe`）覆盖：沙箱八类越界、用户/工作区隔离、七类模块 CRUD 与组合/循环检测/反应式去激活、full 与 legacy 权限对比、全局感知与代码引用、哈希链篡改检出、事务中途失败全回滚、undo / 稳定点 / 按步回滚 / 回滚可审计、端到端 Agent 工具链（含回滚后文件消失）、RPC 备份恢复、独立 CLI、前端单向调用链静态冒烟。
+
+`npm test` = 冒烟 4/4 + 模块架构 24/24 + 模块宇宙 12/12；`npm run check` 校验全部 54 个 JS。真实 fs 链路另行验证：写盘 → 读回 → 越界拒绝 → `node scripts/rollback.js undo <id>` 恢复文件 → 审计链完整。
+
+**交付前冒烟清单**：① 调用链无环（6 个渲染函数只被 `refreshAll` 调用）② 初始化链路通畅 ③ DOM 元素存在 ④ 空数据不崩（首次 `seedSystem`）⑤ 日期与 seq 边界 ⑥ 事件绑定在渲染后 ⑦ 变量作用域 ⑧ 模块数与规模合规（本期 6 个子系统按骨架→增量写入完成，每步保持可运行）。
 

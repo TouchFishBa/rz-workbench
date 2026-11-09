@@ -97,6 +97,22 @@
             safe.images = imgs.filter((x) => typeof x === 'string'
               && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(x) && x.length <= 4_000_000).slice(0, 4);
           }
+          // 流式输出：回调是同进程函数，只能由宿主注入 kernel.emit，绝不能放进 RPC payload
+          //（Electron IPC / HTTP 都无法序列化函数）。事件走独立的 chat-stream 通道，
+          // 不复用 change —— 后者会让整页重绘，把用户正在输入的草稿和待发图片冲掉。
+          const emitEvent = typeof kernel.emit === 'function' ? kernel.emit : null;
+          const turnId = U.str(p.turnId, 64);
+          if (p.stream === true && emitEvent && turnId) {
+            const push = (phase, text) => {
+              try { emitEvent('chat-stream', { turnId, phase, text: U.str(text, 4000), at: Date.now() }); }
+              catch { /* 事件推送失败不影响回答本身 */ }
+            };
+            safe.onDelta = (piece) => push('delta', piece);
+            safe.onToolCalls = () => push('reset', '');
+            safe.onReasoning = () => push('reasoning', '');
+          } else {
+            safe.stream = false; // 老客户端 / 测试沙箱：保持一次性返回
+          }
           const r = await A.chat(safe);
           // 只有「自动写入」真的改了数据才广播；普通一问一答不能触发页面刷新，
           // 否则用户正在打的字 / 待发送的图片会被 90ms 后的重渲染冲掉。
@@ -130,6 +146,38 @@
         // ---------- 到点提醒 ----------
         case 'reminder.upcoming': return E.ok({ items: kernel.reminders ? kernel.reminders.upcoming(p.hours || 24) : [] });
         case 'reminder.scan': return E.ok({ items: kernel.reminders ? kernel.reminders.scan(Date.now()) : [] });
+
+        // ---------- 模块宇宙：统一模块模型 / 全局感知 / 审计与回滚 ----------
+        case 'universe.call': {
+          const actor = p.actor === 'system' || p.actor === 'agent' ? p.actor : 'user';
+          return NS.AgentOps.execute(U.str(p.tool), p.args || {}, {
+            universe: kernel.universe, audit: kernel.audit, permission: kernel.permission,
+            guard: kernel.guard, registry: R, actor,
+          });
+        }
+        case 'universe.scope': return E.ok({ scope: kernel.guard.scope(), permission: kernel.permission.describe() });
+        // 用户隔离域：只允许前端用户通道切换，Agent 不能用它绕过 owner 校验
+        case 'universe.users': return E.ok({ users: [...kernel.guard.users.keys()], current: kernel.guard.scope().userId });
+        case 'universe.addUser': {
+          if (!U.str(p.id)) return E.fail('INVALID_PARAMS', '缺少用户 id');
+          kernel.guard.registerUser(p.id, { workspaceId: kernel.guard.scope().workspaceId });
+          return E.ok({ users: [...kernel.guard.users.keys()] });
+        }
+        case 'universe.setUser': return kernel.guard.setUser(p.id);
+        case 'universe.export': return E.ok({
+          format: 'mydesk-universe-backup', version: 1, exportedAt: Date.now(),
+          modules: kernel.universe._doc(),
+          audit: { events: kernel.audit.log({ limit: 100000 }), stables: kernel.audit.stables() },
+        });
+        case 'universe.import': {
+          const backup = p.backup || p;
+          if (!backup || !backup.modules || !Array.isArray(backup.modules.modules)) {
+            return E.fail('INVALID_PARAMS', '备份缺少 modules 数据');
+          }
+          const before = kernel.universe._doc();
+          return kernel.audit.apply({ actor: 'user', tool: 'universe.import', reason: '导入模块备份' },
+            [{ type: 'doc', key: NS.Universe.DOC_KEY, before, after: backup.modules }]);
+        }
 
         default: return E.fail('UNKNOWN_METHOD', `未知接口：${method}`);
       }

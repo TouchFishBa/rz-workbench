@@ -8,9 +8,11 @@
   "scripts": {
     "start": "electron .",
     "serve": "node server.js",
-    "test": "node scripts/smoke-test.js && node scripts/module-test.js",
+    "test": "node scripts/smoke-test.js && node scripts/module-test.js && node scripts/universe-test.js",
     "test:legacy": "node scripts/smoke-test.js",
     "test:modules": "node scripts/module-test.js",
+    "test:universe": "node scripts/universe-test.js",
+    "rollback": "node scripts/rollback.js",
     "check": "node scripts/check-syntax.js",
     "dist": "electron-builder --win --x64",
     "dist:portable": "electron-builder --win portable --x64"

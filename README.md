@@ -11,6 +11,7 @@
 - **收支记账** — 金额 / 收支类型 / 可自定义分类 / 发生时间 / 备注；按日周月年统计，手写 SVG 柱状图、饼图、折线图；分类、时间范围、金额区间组合筛选；CSV / JSON 导出
 - **生活琐事日志** — 标题 / 时间 / 地点 / 参与人 / 描述 / 标签；生病、拜访、游戏通关、观影、运动五个模板；时间线、搜索、标签筛选、编辑删除
 - **模块管理** — 启用 / 停用 / 卸载 / 升级 / 权限控制（读取、写入、Agent 受限写、管理）；用一句话生成新模块，自动出 schema、统一接口与「列表 + 表单 + 筛选」界面，侧边栏立刻出现入口
+- **模块宇宙（一切皆可模块）** — 页面 / 数据 / 配置 / 能力 / 代码 / 组合 / 工作区 统一为同一种模块；Agent 在【当前用户 + 当前工作区】内拥有最高增删改查权限，可自由创建、组合、重命名、删除、查询专属模块并改写项目内代码；所有写自动进入事务与 append-only 哈希审计链，支持单条撤销、按步回滚、稳定点回滚，应用起不来时还有独立命令行回滚入口
 - **到点弹窗提醒** — 待办类模块自带宽松的「提醒时间」字段，内核每 30 秒扫描所有模块的 datetime 字段，到点由 Electron 系统通知 + 页面弹窗双重提醒（已触发去重）；截止时间已过且未完成的事项自动归入「已过期」，状态枚举可随时由助理新增，不写死
 - **本地项目** — 原工作台全部能力，零数据迁移接入新架构；实时日志**按内容判级**（llama.cpp / Vite / uvicorn 等写到 stderr 的普通 INFO 不再误标成 `ERR`），页签为「全部 / 输出 / 异常」；启动或状态变化时**就地更新卡片**，不重载内嵌页面、不闪烁、不把列表滚动拽回顶部
 
@@ -38,7 +39,9 @@ npm run dist:portable    # → 只生成免安装版 LOCAL-BENCH-Portable.exe
 | 双击 `renderer/index.html` | 离线 Demo，内核在浏览器里跑，数据存 localStorage（顶栏有「演示数据」徽标） |
 | `npm run check` | 全量 JS 语法检查（递归覆盖 `core/modules/`、`renderer/modules/`） |
 | `npm test` | 旧链路冒烟测试 + 模块架构测试 |
-| `npm run test:modules` | 只跑模块架构测试（10 组） |
+| `npm run test:modules` | 只跑模块架构测试（24 组） |
+| `npm run test:universe` | 只跑模块宇宙验证（12 组） |
+| `npm run rollback -- list` | 查看变更审计链；`undo <id>` / `steps <N>` / `stable` / `to <seq>` 回滚 |
 
 `PORT` / `HOST` 可改 Web 模式监听地址。国内网络可用 `ELECTRON_MIRROR`、`ELECTRON_BUILDER_BINARIES_MIRROR` 指向 npmmirror 加速。
 
@@ -57,7 +60,13 @@ core/modules/      同构内核（Node 与浏览器共用同一份 UMD 脚本）
    intent.js       离线指令模式（未接模型时的兜底，不伪装成 AI）
    modulegen.js    自然语言 → schema + 接口骨架 + 注册
    tools.js        模型可调用的工作台工具（注册中心动态生成）
-   llm.js          可插拔大脑：中立工具协议 → OpenAI / Claude / Ollama 适配
+   workspace.js    工作区沙箱 + 用户隔离域：路径越界 / 跨用户 / 跨工作区拒绝
+   universe.js     统一模块模型：七类模块 CRUD / 组合 / 依赖图 / 代码引用
+   audit.js        append-only 哈希审计链 / 写前快照 / 事务 / undo / rollback / 稳定点
+   permission.js   Agent 全权限裁决（沙箱内最高 CRUD，越界即拒）
+   agentops.js     19 个感知与写工具：inspect / 模块 CRUD / 文件读写 / 审计回滚 / 助理身份
+   llm.js          可插拔大脑：中立工具协议 + SSE 流式增量 → OpenAI / Claude / Ollama 适配
+   reminder.js     到点弹窗提醒（30s 扫描、去重、过期状态）
    agent.js        模型驱动的多轮 AgentLoop + 写提案确认 + 离线降级
    rpc.js          三种传输层共用的统一方法表
    defs/           四个首批模块 + 旧项目适配模块的声明式定义
@@ -67,21 +76,23 @@ core/modules/      同构内核（Node 与浏览器共用同一份 UMD 脚本）
 
 **统一调用**：Electron IPC（`rpc`）、REST（`POST /api/rpc`）、Demo（浏览器内内核）三条通道共用 `core/modules/rpc.js`，业务逻辑不重复。前端交互遵循「改数据 → `refreshAll()` 统一刷新」，渲染函数之间不互相调用。
 
-**权限与生命周期**：停用后业务调用返回 `MODULE_DISABLED`（元数据仍可查）；Agent 仅可执行受限写（默认只允许新增），且必须携带确认令牌，删除 / 修改 / 导入一律拒绝；模块级权限可在「模块管理」里调整。内置模块不可卸载，卸载自定义模块默认保留数据。
+**权限与生命周期**：停用后业务调用返回 `MODULE_DISABLED`（元数据仍可查）。模块宇宙内核下 Agent 在【当前用户 + 当前工作区】作用域内拥有对模块与代码的最高增删改查权限，写操作由工作区沙箱与审计事务兜底（见下文「模块宇宙」）；`createKernel({agentFullAccess:false})` 可回落到旧的「只允许新增 + 确认令牌」策略。用户在「模块管理」里显式关闭 `agentWrite` 仍然生效，Agent 不能绕过。内置模块不可卸载，卸载自定义模块默认保留数据。
 
-**模型即大脑**：在「设置 → AI 大脑」里配置外部 API（baseUrl / apiKey / 模型名 / temperature / maxTokens、Claude API）或本地模型（Ollama / LM Studio / llama.cpp 服务地址、本地模型路径），并能一键「测试连接」。模型通过 6 个标准工具（`list_modules` / `get_schema` / `query_module` / `search_workbench` / `propose_write` / `propose_module`）操作工作台，工具定义由注册中心实时生成 —— 新增模块后模型自动具备查询与写入能力。AgentLoop 用统一的中立消息格式编排「模型 → 工具 → 结果回填 → 模型」多轮循环，各模型协议的 function calling / tool_use 转换由 `llm.js` 负责，**换任何模型都不改工作台代码**。未配置或调用失败时才降级到离线指令模式（设置页显示当前大脑状态，不伪装成 AI）；桌面版由主进程发请求，密钥不进入页面。
+**模型即大脑**：在「设置 → AI 大脑」里配置外部 API（baseUrl / apiKey / 模型名 / temperature / maxTokens、Claude API）或本地模型（Ollama / LM Studio / llama.cpp 服务地址、本地模型路径），并能一键「测试连接」。模型通过 7 个业务工具（`list_modules` / `get_schema` / `query_module` / `search_workbench` / `propose_write` / `propose_module` / `propose_module_schema`）加上 18 个模块宇宙工具（`inspect_workspace` / `list_universe` / `get_module` / `read_file` / `query_graph` / `audit_log` / `verify_audit` / `create_module` / `update_module` / `rename_module` / `delete_module` / `restore_module` / `compose_modules` / `write_file` / `delete_file` / `undo_change` / `rollback_changes` / `mark_stable` / `set_agent_identity`）操作工作台，共 26 个；工具定义由注册中心实时生成 —— 新增模块后模型自动具备查询与写入能力。AgentLoop 用统一的中立消息格式编排「模型 → 工具 → 结果回填 → 模型」多轮循环，各模型协议的 function calling / tool_use 转换由 `llm.js` 负责，**换任何模型都不改工作台代码**。未配置或调用失败时才降级到离线指令模式（设置页显示当前大脑状态，不伪装成 AI）；桌面版由主进程发请求，密钥不进入页面。
 
 **本地模型怎么填**：选 `llama.cpp / 本地代理` 或 `LM Studio` 后，只在「本地服务地址」填 `http://127.0.0.1:8080` 这类地址即可，工作台自动补成 `/v1/chat/completions`；「模型名」可留空（用服务启动时加载的模型，也可填 `/v1/models` 返回的 id），「接口地址 / API 密钥」对本地模型不生效，界面会按接入方式自动隐藏。Ollama 走 `/api/chat`。弹窗底部实时显示「实际请求地址」，点「测试连接」会返回实际请求地址与延迟；连不上时先确认本地服务已启动、端口一致。
 
 **模型要求**：Agent 靠模型调用工作台工具来查数据，所以模型必须支持工具调用（function calling）。部分本地模型（例如 llama.cpp 里 `chat_format = Content-only` 的模型）能正常对话却会忽略 `tools` 字段，此时它会凭空编金额、编记录 —— 工作台会在设置页与对应回复上明确警示，并提示更换模型。建议用指令模型：Qwen2.5-7B-Instruct / Qwen3 / Llama-3.1-8B-Instruct 的 GGUF，或直接用 Ollama 拉 `qwen2.5:7b`（官方模板原生支持 tools）。点「测试连接」会顺带检测这项能力。也接受不原生支持工具、但能按提示输出 JSON 工具调用的模型。
 
-**助理个性化与多套模型**：侧边栏左上角按钮可把侧边栏收成纯图标（状态记住，刷新不丢）。助理有名字和头像：在对话里说「你叫小爱同学」即可改名，也可在「设置 → AI 大脑」里改名、从 6 套头像配色中挑选或修改头像文字；名字会注入系统提示词，并显示在侧边栏与聊天气泡上。模型配置支持保存多套：点「配置模型」打开的是**全新空白模板**，保存后作为一份独立新配置加入列表；列表里点圆点切换、用编辑按钮修改对应配置、垃圾桶删除，对话框左下角的下拉同步可切。选中配置会自动跑一次测试连接，圆点按真实结果显示绿色（正常）/红色（失败）/灰色（检测中），未选中的配置整卡置灰。旧版只存单份配置时，首次启动会自动迁移成一份可切换配置。**编辑只更新这一份**（弹窗标题「编辑模型配置」、按钮「保存修改」），不会新增；「测试连接」只探测草稿、不保存也不新增；删除正在使用的配置会同步切到剩余配置或离线，删掉的配置切换后不会复活；用户主动删空后重启也不会被重新迁移出来。旧版遗留的重复配置会在首次读取时自动合并。
+**助理个性化与多套模型**：侧边栏左上角按钮可把侧边栏收成纯图标（状态记住，刷新不丢）。助理有名字和头像：在对话里说「你叫小爱同学」「你名字改成小爱同学」「名字设为阿秘」都能改名，也可在「设置 → AI 大脑」里改名、从 6 套头像配色中挑选或修改头像文字；名字会注入系统提示词，并显示在侧边栏与聊天气泡上。模型配置支持保存多套：点「配置模型」打开的是**全新空白模板**，保存后作为一份独立新配置加入列表；列表里点圆点切换、用编辑按钮修改对应配置、垃圾桶删除，对话框左下角的下拉同步可切。选中配置会自动跑一次测试连接，圆点按真实结果显示绿色（正常）/红色（失败）/灰色（检测中），未选中的配置整卡置灰。旧版只存单份配置时，首次启动会自动迁移成一份可切换配置。**编辑只更新这一份**（弹窗标题「编辑模型配置」、按钮「保存修改」），不会新增；「测试连接」只探测草稿、不保存也不新增；删除正在使用的配置会同步切到剩余配置或离线，删掉的配置切换后不会复活；用户主动删空后重启也不会被重新迁移出来。旧版遗留的重复配置会在首次读取时自动合并。
 
 **头像、配置编辑与数据目录**：设置页「助理名称与头像」右侧是头像预览框，点击可上传自己的图片（自动裁成 128×128 并压缩后存入本机数据），点左侧色块可换回文字头像。模型配置卡片去掉了文字标签只留单选圈，删除按钮旁有「编辑」可直接修改该套接入参数（密钥以掩码展示，未改动时原值保留）。「外观与运行」里可自选数据目录：Electron 下用原生目录选择器，Web 下填绝对路径；保存时只**复制**现有数据到新目录、旧目录保留为备份，重启应用后生效，路径指针写在项目根 `workbench.path.json`（已忽略，不进版本库）。
 
 **写入权限**：对话输入框模型下拉旁有两个选项——「写入需我确认」（默认，写操作先出变更预览）和「Agent 自动写入」（模型提案直接落库、不再弹确认，回复里标注「已自动写入」）。两种模式对模型驱动、模型不可用时降级、离线指令兜底三条路径一致生效。一句话说多笔（如「买菜 99，打车 20」）会拆成多条一次写入：自动模式直接落库，确认模式合并成一张多组预览卡一次确认。
 
-**对话输入框**：可直接 `Ctrl+V` 粘贴图片（自动压缩到 1024px，最多 4 张，发送前可逐张移除）；支持视觉的模型会按 OpenAI `image_url` / Claude `image` / Ollama `images` 协议收到图片，不支持视觉的服务会自行报错，图片不落盘、不进历史。底部一行工具栏，左侧是当前大脑下拉（直接读取「设置 → 模型配置」里保存的配置与当前启用项，可一键切换本地 / 云端模型，或切回离线；「管理模型…」直达设置页）、工具数、以及**真实连接状态**（红点 +「连接失败」/ 绿点，与设置页共用同一份 30 秒状态缓存，不会各发一次请求），旁边是写入权限下拉。两个下拉都是**主题化自定义组件**（内联 SVG、跟随深浅主题、向上弹出、支持键盘操作），不再是 Windows 原生蓝色弹层。右侧是本轮**真实运行指标** `tok/s · tokens · 生成耗时`。指标来自各协议返回的 token 用量：Ollama / LM Studio / llama.cpp 用 `eval_count ÷ eval_duration` 算纯生成速率，OpenAI / Claude 用 `usage` 与请求耗时算平均速率；多轮工具调用会累加。只有接了模型且拿到真实用量才显示，离线模式整块隐藏，不显示任何估算或假数据。当前请求仍是一次性返回（非逐字流式），如需边生成边显示可后续扩展流式通道。
+**对话输入框**：可直接 `Ctrl+V` 粘贴图片（自动压缩到 1024px，最多 4 张，发送前可逐张移除）；支持视觉的模型会按 OpenAI `image_url` / Claude `image` / Ollama `images` 协议收到图片，不支持视觉的服务会自行报错，图片不落盘、不进历史。底部一行工具栏，左侧是当前大脑下拉（直接读取「设置 → 模型配置」里保存的配置与当前启用项，可一键切换本地 / 云端模型，或切回离线；「管理模型…」直达设置页）、工具数、以及**真实连接状态**（红点 +「连接失败」/ 绿点，与设置页共用同一份 30 秒状态缓存，不会各发一次请求），旁边是写入权限下拉。两个下拉都是**主题化自定义组件**（内联 SVG、跟随深浅主题、向上弹出、支持键盘操作），不再是 Windows 原生蓝色弹层。右侧是本轮**真实运行指标** `tok/s · tokens · 生成耗时`。指标来自各协议返回的 token 用量：Ollama / LM Studio / llama.cpp 用 `eval_count ÷ eval_duration` 算纯生成速率，OpenAI / Claude 用 `usage` 与请求耗时算平均速率；多轮工具调用会累加。只有接了模型且拿到真实用量才显示，离线模式整块隐藏，不显示任何估算或假数据。模型回复默认逐字流式输出（详见下节）。
+
+**流式输出与文本选择**：对接 OpenAI 兼容端点（openai / LM Studio / llama.cpp）时，请求带 `stream: true`，`llm.js` 逐帧解析 SSE 的 `data: {...}`，把 `delta.content` 通过独立的 `chat-stream` 事件推到界面，只更新最后一条气泡的文本节点（不整页重绘、不冲掉输入草稿）；流结束后用完整 `reply` 覆盖一次，补齐引用 / 工具轨迹 / 预览卡。多轮工具调用里若某轮转为 `tool_calls`，分片 `arguments` 会拼齐再执行，并推 `reset` 把已显示的半句换成「正在查询工作台…」。Qwen3 / DeepSeek 等推理模型的 `delta.reasoning_content` 单独处理，只提示「正在思考…」，不混进回答正文。**不需要改模型启动参数**：llama.cpp 的 `/v1/chat/completions` 原生支持 `stream:true`；若服务端忽略该参数返回普通 JSON，或代理误标 `content-type`，会自动降级成一次性解析，不会报错。Claude（`content_block_delta`）与 Ollama（NDJSON）协议不同，暂保持一次性返回。聊天文字可选中复制由三层保证：`shell.css` 显式 `user-select:text` + `index.html` 内联 `!important` + `shell.js` 启动时运行时注入，避免旧窗口 / 旧 asar 样式缓存导致「源码改了但界面没变」；每条助手回复还带一个一键复制按钮，降级走 `execCommand('copy')`。
 
 **数据安全**：所有数据落在项目根目录 `data/`（`data/workbench.json` 存项目登记，`data/modules/*.json` 存模块注册表与业务数据），**不写入 C 盘用户目录**；`data/` 已加入 `.gitignore`。首次启动会把旧版放在 `~/.local-bench/` 的数据自动复制迁移进来（源文件保留为备份）。打包成 exe 后改用 exe 同级 `data/`，也可用环境变量 `WORKBENCH_DATA_DIR` 指定其他目录。设置页提供「导出 JSON 备份 / 导入恢复」、示例数据开关、清空对话与主题切换；每个模块仍可单独导入导出并清空示例数据。图表全部为内联 SVG，页面零外部框架 / CDN / 字体依赖。
 
@@ -102,6 +113,38 @@ DESIGN.md   完整设计文档与架构说明
 ```
 
 传输层做薄：Electron IPC、REST + SSE、Demo 三种形态共享 `core/` 里 100% 的业务逻辑，因此核心链路可以用纯 Node 测试覆盖。除 Electron 与 electron-builder 外无运行时第三方依赖。
+
+## 模块宇宙 · 一切皆可模块
+
+> 设计对标 DeepSeek Harness 的 Cordis 内核与 arXiv:2608.25512「时空可组合性」：时间可组合 = 每个副作用带显式逆、按 LIFO 回收；空间可组合 = 依赖声明与反应式去激活；append-only trajectory = 可重放、可验真的审计链。**零新增技术栈**，仍是纯 Node / Electron。
+
+**统一模块模型**（`core/modules/universe.js`）：`page / data / config / capability / code / composite / workspace` 七类共用一种记录与一套接口 —— `create / read / update / rename / delete(软删除) / restore / query / compose`。记录带 `owner`（用户隔离）、`workspaceId`、`deps`、`files`（关联工作区文件）、`schema / config / layout / capability` 与变更历史。删除被依赖模块时依赖方反应式停用；组合自动检测循环依赖。首次启动把**现有真实模块**登记为系统级数据模块，并声明页面 / 配置 / 能力 / 代码模块，不造假示例数据。
+
+**Agent 全局感知**（`core/modules/agentops.js`）：`inspect_workspace` 一次给出作用域、权限等级、模块统计、依赖图规模、配置清单、最近变更与稳定点；`query_graph` 输出依赖边与从源码抽取的 `require/import` 引用边；`get_module` / `read_file` 可深入任意参数、配置与代码。共 26 个工具（7 个业务工具 + 18 个模块宇宙工具 + 1 个助理身份工具 `set_agent_identity`）。
+
+**权限边界**（`workspace.js` + `permission.js`）：Agent 在【当前用户 + 当前工作区】内拥有对模块与代码的最高增删改查权限，但所有写都被拦在沙箱里：
+
+| 硬边界 | 拒绝码 |
+|---|---|
+| 绝对路径 / 盘符 / UNC / `..` / URL 编码绕过 / NUL | `PATH_ESCAPE_DENIED` |
+| 改写审计状态与快照目录 | `AUDIT_PROTECTED` |
+| 跨用户 `owner` | `CROSS_USER_DENIED` |
+| 跨工作区 `workspaceId` | `CROSS_WORKSPACE_DENIED` |
+| 用户显式关闭的 `agentWrite` | `AGENT_WRITE_RESTRICTED` |
+
+渲染进程不接触 fs；文件 IO 由 Node 宿主注入，并做 `path.resolve + realpath` 双重越界检查。用户在「模块管理」里关掉的写权限，Agent 绕不过。
+
+**用户隔离**：`owner` 命名空间 + `workspaceId` 作用域；`universe.users / addUser / setUser` RPC 只走前端用户通道，Agent 不能靠切换用户绕过隔离。
+
+**可追溯与回滚**（`audit.js`）：每次写都留下写前 `before` 作为显式逆；一次事务里的多文件写任一步失败即 LIFO 全部恢复；成功后追加一条 FNV 哈希链事件（actor / tool / reason / targets / 快照引用）。撤销本身也是新事件、绝不修改旧事件。`undo_change` 撤单条，`rollback_changes` 支持 `steps` / `toSeq` / `toStable`，`mark_stable` 打稳定点，`verify_audit` 同时校验哈希链与事件正文，篡改可检出。
+
+**逃生舱**：`node scripts/rollback.js list | verify | undo <id> | steps <N> | stable | to <seq>` 完全自包含、不 require 项目任何模块 —— 即使 Agent 把源码改到窗口打不开，也能从命令行恢复文件与模块目录。
+
+**自定义工作台流程**：对 Agent 说「加个周报页 / 需要一段说明 / 把这几个模块组合起来 / 改这段代码」→ 模型用 `create_module / update_module / compose_modules / write_file` 直接完成，不再有「状态写死」或固定模板的硬限制，回复里带 `changeId` 便于撤销。侧边栏「模块宇宙」提供目录、依赖图、审计时间线、导出/导入备份与一键回滚。
+
+**模块标识与改名桥**：宇宙 id（`um_sys_navigation`）、业务模块 id（`navigation`）、侧边栏显示名称（`个人网站导航`）三种标识都能直接传给 `get_module / rename_module / update_module`，`resolveId()` 自动解析，`inspect_workspace` 的 `moduleAliases` 列出全部映射。**对内置/自定义业务模块改名或改说明**时，同一事务会写 `universe.json` 与 `module_overrides.json`，`registry.applyOverrides()` 更新运行时 metadata 并推 `change` 事件刷新侧边栏与模块管理页；撤销时两份文档一起恢复，重启后覆盖仍生效。老版本生成的 `universe.json` 在启动时由 `ensureRefIds()` 幂等补齐 `refId`，不丢业务数据。
+
+> 打包成 exe 后 `resources/app.asar` 只读，`write_file` 会失败并自动回滚；代码改写能力面向开发态 `npm start` / `npm run serve`。
 
 ## 说明
 

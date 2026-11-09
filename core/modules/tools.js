@@ -220,6 +220,8 @@
           });
         }
         default:
+          // 模块宇宙工具（inspect / 模块 CRUD / 文件读写 / 审计回滚）由 AgentOps 执行
+          if (NS.AgentOps && NS.AgentOps.handles(name)) return NS.AgentOps.execute(name, a, ctx);
           return E.fail('UNKNOWN_ACTION', `未知工具：${name}`);
       }
     });
