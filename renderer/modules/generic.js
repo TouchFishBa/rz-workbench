@@ -8,13 +8,24 @@
       const meta = ctx.module.metadata, schema = ctx.module.schema, mid = meta.id;
       const f = { search: '', tag: '' };
       const cols = schema.fields.filter((x) => x.type !== 'textarea').slice(0, 6);
+      // 有枚举「状态」字段时按状态分栏展示；截止时间已过且未完成的事项归入「已过期」
+      const statusField = schema.fields.find((x) => x.type === 'enum' && /状态|status/i.test(x.key + ' ' + x.label));
+      const boardKey = statusField ? statusField.key : null;
+      const statusOptions = boardKey
+        ? (statusField.options || []).map((o) => U.str(typeof o === 'string' ? o : (o.value !== undefined ? o.value : o))).filter(Boolean)
+        : [];
+      const boardCols = U.unique(statusOptions.concat(['已过期', '未分类']));
+      const dueField = schema.fields.find((x) => (x.type === 'datetime' || x.type === 'date')
+        && /due|截止|到期|deadline/i.test(x.key + ' ' + x.label));
       container.innerHTML = `
         <div class="filter-bar">
           <input class="input grow" type="search" id="gSearch" placeholder="搜索${UI.esc(schema.title || '记录')}" autocomplete="off">
           ${schema.tagField ? `<select class="select" id="gTags" style="min-width:140px"><option value="">全部标签</option></select>` : ''}
           <span class="count" id="gCount"></span>
         </div>
-        <div class="panel"><div class="table-wrap" id="gTable"></div></div>`;
+        ${boardKey ? '<div class="board-grid" id="gBoard"></div>' : ''}
+        <div class="panel"><div class="panel-head"><h2>全部记录</h2><span class="hint">${boardKey ? '上方按状态分组，这里保留可搜索的全量列表' : '列表 + 筛选 + 增删改查'}</span></div>
+          <div class="table-wrap" id="gTable"></div></div>`;
 
       ctx.setActions(`
         <button class="btn btn-outline" id="gClear">清空示例</button>
@@ -45,6 +56,7 @@
           sel.innerHTML = `<option value="">全部标签</option>${tags.map((t) => `<option value="${UI.esc(t)}" ${f.tag === t ? 'selected' : ''}>${UI.esc(t)}</option>`).join('')}`;
         }
         container.querySelector('#gCount').textContent = `${r.total} 条`;
+        if (boardKey) renderBoard(items);
         const box = container.querySelector('#gTable');
         if (!items.length) {
           box.innerHTML = UI.empty('这里还是空的', '点右上角新增一条，或者直接跟助理说要记点什么。', `<button class="btn btn-primary" id="gEmptyAdd">新增记录</button>`);
@@ -55,12 +67,64 @@
           <tbody>${items.map((x) => `<tr>${cols.map((c) => `<td>${cell(x, c)}</td>`).join('')}
             <td><div class="row-actions"><button class="mini-btn" data-edit="${UI.esc(x.id)}" title="编辑">${UI.icon('edit')}</button><button class="mini-btn danger" data-del="${UI.esc(x.id)}" title="删除">${UI.icon('trash')}</button></div></td></tr>`).join('')}</tbody></table>`;
         box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => edit(items.find((x) => x.id === b.dataset.edit))));
-        box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
-          const yes = await UI.confirm('删除这条记录？', '删除后无法撤销。', { danger: true, yes: '删除' });
-          if (!yes) return;
-          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: b.dataset.del } }); UI.toast('已删除'); load(); ctx.refresh(); }
-          catch (err) { UI.toast('删除失败', err.message, 'error'); }
-        }));
+        box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => removeRecord(b.dataset.del)));
+      }
+
+      async function removeRecord(id) {
+        const yes = await UI.confirm('删除这条记录？', '删除后无法撤销。', { danger: true, yes: '删除' });
+        if (!yes) return;
+        try {
+          await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id } });
+          UI.toast('已删除'); load(); ctx.refresh();
+        } catch (err) { UI.toast('删除失败', err.message, 'error'); }
+      }
+
+      function boardCard(row, expired) {
+        const meta = cols.filter((c) => c.key !== boardKey && c.key !== schema.primary).slice(0, 3).map((c) => {
+          if (c.type === 'datetime' || c.type === 'date') {
+            const over = expired && /due|截止|到期/i.test(c.key + ' ' + c.label);
+            return `<span class="${over ? 'is-overdue' : ''}">${UI.esc(c.label)} ${UI.esc(UI.fmtDate(row[c.key]))}</span>`;
+          }
+          if (c.type === 'tags') return U.splitTags(row[c.key]).slice(0, 2).map((t) => `<span class="tag">${UI.esc(t)}</span>`).join('');
+          return `<span>${UI.esc(c.label)} ${UI.esc(U.str(row[c.key], 20))}</span>`;
+        }).join('');
+        return `<div class="board-card">
+          <div class="board-card-title">${UI.esc(U.str(row[schema.primary] || '未命名'))}</div>
+          <div class="board-card-meta">${meta || '<span>—</span>'}</div>
+          <div class="board-card-actions">
+            <button class="mini-btn" data-bedit="${UI.esc(row.id)}" title="编辑">${UI.icon('edit', 13)}</button>
+            <button class="mini-btn danger" data-bdel="${UI.esc(row.id)}" title="删除">${UI.icon('trash', 13)}</button>
+          </div>
+        </div>`;
+      }
+
+      /** 按状态分栏；截止时间已过且未完成 → 自动归到「已过期」列 */
+      function renderBoard(items) {
+        const box = container.querySelector('#gBoard');
+        if (!box) return;
+        const now = Date.now();
+        const buckets = new Map();
+        for (const c of boardCols) buckets.set(c, []);
+        for (const row of items) {
+          const raw = U.str(row[boardKey]);
+          const ts = dueField ? U.toTime(row[dueField.key]) : null;
+          const done = /已完成|已取消|done|已结束/i.test(raw);
+          const expired = ts !== null && ts < now && !done && !/已过期/.test(raw);
+          const key = expired ? '已过期' : (raw && boardCols.includes(raw) ? raw : '未分类');
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push({ row, expired });
+        }
+        box.innerHTML = [...buckets.keys()].map((name) => {
+          const list = buckets.get(name) || [];
+          return `<div class="board-col ${name === '已过期' ? 'is-overdue' : ''}">
+            <div class="board-col-head"><b>${UI.esc(name)}</b><span class="count">${list.length} 条</span></div>
+            <div class="board-col-body">${list.length
+              ? list.map((x) => boardCard(x.row, x.expired)).join('')
+              : '<div class="board-empty">暂无记录</div>'}</div>
+          </div>`;
+        }).join('');
+        box.querySelectorAll('[data-bedit]').forEach((b) => b.addEventListener('click', () => edit(items.find((x) => x.id === b.dataset.bedit))));
+        box.querySelectorAll('[data-bdel]').forEach((b) => b.addEventListener('click', () => removeRecord(b.dataset.bdel)));
       }
       function cell(row, fld) {
         const v = row[fld.key];
@@ -104,12 +168,11 @@
     },
   };
 
-  /** 原有「本地项目启动」界面：完整保留旧 UI，模块切换无需迁移任何老代码 */
+  /** 原有「本地项目启动」界面：嵌入时隐藏与外层重复的标题栏元素，业务能力零迁移 */
   root.ModuleViews.legacy = {
     render(container) {
       container.innerHTML = `<div style="display:flex;flex-direction:column;height:100%">
-        <div class="legacy-note">这是重构前的本地项目启动界面，已作为「${UI.icon('terminal', 12)} 本地项目」模块接入注册中心；日志、批量登记等原有能力保持不变。</div>
-        <iframe class="legacy-frame" src="legacy.html" title="本地项目启动工作台" style="flex:1;min-height:0"></iframe>
+        <iframe class="legacy-frame" src="legacy.html?embed=1" title="本地项目启动工作台" style="flex:1;min-height:0"></iframe>
       </div>`;
     },
   };

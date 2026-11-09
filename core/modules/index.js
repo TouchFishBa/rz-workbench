@@ -10,7 +10,7 @@
     const files = [
       'errors', 'util', 'schema', 'storage', 'base',
       'defs/navigation', 'defs/ledger', 'defs/life', 'defs/agent', 'defs/projects',
-      'registry', 'datalayer', 'intent', 'modulegen', 'llm', 'agent', 'rpc',
+      'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder', 'llm', 'agent', 'rpc',
     ];
     for (const f of files) require('./' + f + '.js');
   }
@@ -41,11 +41,24 @@
     const generator = new NS.ModuleGen.ModuleGenerator(registry);
     const intentEngine = new NS.Intent.IntentEngine(registry);
     const agent = new NS.Agent.AgentService({ registry, datalayer, generator, intent: intentEngine, adapter });
-    return {
+    const kernel = {
       adapter, registry, datalayer, generator, intentEngine, agent,
+      host: o.host || null,   // Node 宿主注入的能力（数据目录等），浏览器 Demo 为 null
       llm: agent.llm, manifest, WBCore: NS,
-      destroy() { /* 目前无需释放资源，保留接口便于后续扩展 */ },
+      reminders: null,
+      destroy() { if (kernel.reminders) kernel.reminders.stop(); },
     };
+    // 早期生成的自定义模块补「提醒时间 / 已过期状态 / 枚举默认值」，幂等、不动业务数据
+    try { generator.ensureUpgrades(); } catch (err) { console.warn('[workbench] 模块结构升级失败', err && err.message); }
+    // 某些宿主（旧版 Demo / 测试沙箱）可能没加载 reminder.js，内核不能因此崩掉
+    kernel.reminders = NS.Reminder ? new NS.Reminder.ReminderService(kernel, {
+      emit: (type, payload) => {
+        const fn = typeof o.onReminder === 'function' ? o.onReminder : o.emit;
+        if (typeof fn === 'function') { try { fn(type, payload); } catch { /* 通知失败不影响扫描 */ } }
+      },
+    }) : { scan: () => [], tick: () => [], upcoming: () => [], start() { return this; }, stop() { return this; } };
+    // 定时器由宿主显式 start()：纯 Node 测试不挂定时器，进程能正常退出
+    return kernel;
   }
 
   NS.createKernel = createKernel;

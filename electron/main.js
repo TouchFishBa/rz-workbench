@@ -1,7 +1,7 @@
 'use strict';
 /** Electron 外壳：原生目录选择器 + IPC 路由 + 事件推送 */
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, Notification } = require('electron');
 const { Workbench, StoreError } = require('../core');
 
 let win = null;
@@ -121,11 +121,27 @@ function createWindow() {
 
   win.on('closed', () => { win = null; });
 
-  for (const type of ['change', 'log', 'state', 'logs-cleared']) {
+  for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder']) {
     wb.on(type, (payload) => {
       if (win && !win.isDestroyed()) win.webContents.send('wb:event', { type, payload });
     });
   }
+  // 系统原生通知：即使工作台在后台 / 切到别的模块，到点也能弹出来
+  wb.on('reminder', (payload) => {
+    const items = (payload && payload.items) || [];
+    if (!items.length) return;
+    try {
+      if (!Notification.isSupported()) return;
+      const first = items[0];
+      const when = new Date(first.at).toLocaleString('zh-CN', { hour12: false });
+      const n = new Notification({
+        title: items.length > 1 ? `待办提醒 · ${items.length} 条` : `待办提醒 · ${first.title}`,
+        body: `${first.moduleName} · ${when}${items.length > 1 ? ` 等 ${items.length} 条` : ''}${first.kind === 'due' ? ' · 已过截止时间' : ''}`,
+      });
+      n.on('click', () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
+      n.show();
+    } catch { /* 系统通知不可用时，页面内弹窗仍然生效 */ }
+  });
 }
 
 app.whenReady().then(() => {

@@ -9,6 +9,7 @@ const { Store, StoreError, assertFolder } = require('./store');
 const { ProcessManager } = require('./processes');
 const { inspectFolder, browse, roots } = require('./parser');
 const { resolveDataFile, defaultModulesDir } = require('./paths');
+const paths = require('./paths');
 const { createKernel, WBCore } = require('./modules');
 
 class Workbench extends EventEmitter {
@@ -27,9 +28,17 @@ class Workbench extends EventEmitter {
       dataDir: this.modulesDir,
       seedSamples,
       adapters: { projects: this._projectsAdapter() },
+      // 宿主能力（仅 Node 环境注入）：让三种传输层共用同一个数据目录 RPC
+      host: {
+        dataDirInfo: () => this.dataDirInfo(),
+        setDataDir: (dir) => this.setDataDir(dir),
+      },
+      // 到点提醒由内核扫描后经 Workbench 事件总线广播，三种传输层共用
+      onReminder: (type, payload) => this.emit(type, payload),
     });
     this.registry = this.kernel.registry;
     this.kernel.registry.on(() => this._changed());
+    this.kernel.reminders.start();
 
     this.pm.on('log', (line) => this.emit('log', line));
     this.pm.on('logs-cleared', (p) => this.emit('logs-cleared', p));
@@ -197,6 +206,23 @@ class Workbench extends EventEmitter {
   supportsNativePicker() { return typeof this.pickFolders === 'function'; }
 
   updateSettings(patch) { const s = this.store.updateSettings(patch); this._changed(); return s; }
+
+  // ---------- 数据目录（用户在设置里自选，重启后生效） ----------
+  dataDirInfo() {
+    return {
+      supported: true,
+      currentDir: path.dirname(this.dataFile),
+      configuredDir: paths.defaultDataDir(),
+      locked: !!process.env.WORKBENCH_DATA_DIR,
+      configFile: paths.configFile(),
+    };
+  }
+  setDataDir(dir) {
+    const target = paths.setDataDir(dir);
+    // 只复制不移动：旧数据保留为备份，重启后新目录生效
+    const copied = paths.copyDataDir(path.dirname(this.dataFile), target);
+    return Object.assign(this.dataDirInfo(), { target, copied, pending: path.resolve(target) !== path.resolve(path.dirname(this.dataFile)) });
+  }
 
   // ---------- 可插拔模块：统一 RPC ----------
   /** 所有模块访问 / Agent 对话 / 生命周期管理的唯一入口，恒返回 {success,data,error} */

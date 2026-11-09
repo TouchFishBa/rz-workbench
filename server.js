@@ -47,7 +47,8 @@ function readBody(req) {
     let raw = '';
     req.on('data', (c) => {
       raw += c;
-      if (raw.length > 1_000_000) { reject(new StoreError('请求体过大', 'TOO_LARGE')); req.destroy(); }
+      // 允许对话里粘贴图片（压缩后的 base64），其余接口仍走下面的 JSON 解析
+      if (raw.length > 12_000_000) { reject(new StoreError('请求体过大', 'TOO_LARGE')); req.destroy(); }
     });
     req.on('end', () => {
       if (!raw) return resolve({});
@@ -64,7 +65,7 @@ function broadcast(type, payload) {
   }
 }
 
-for (const type of ['change', 'log', 'state', 'logs-cleared']) {
+for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder']) {
   wb.on(type, (payload) => broadcast(type, payload));
 }
 

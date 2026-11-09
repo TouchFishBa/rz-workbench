@@ -53,7 +53,9 @@
       case 'enum': {
         const s = U.str(v);
         if (field.options.length && !field.options.some((o) => U.str(o.value !== undefined ? o.value : o) === s)) {
-          return { error: `${field.label}只能是：${field.options.map((o) => U.str(o.label || o.value || o)).join(' / ')}` };
+          // 状态不写死：出现新的合法语义值（如「已过期」）时先放行，
+          // 由 BaseModule 把这个值补进字段 options，下拉框和看板随后自动多出一列。
+          return { value: s, extraOption: s };
         }
         return { value: s };
       }
@@ -76,7 +78,7 @@
   function validate(schema, payload, options) {
     const partial = !!(options && options.partial);
     const src = payload && typeof payload === 'object' ? payload : {};
-    const value = {}, errors = [];
+    const value = {}, errors = [], newOptions = [];
     for (const field of schema.fields) {
       if (!Object.prototype.hasOwnProperty.call(src, field.key)) {
         if (!partial) {
@@ -89,10 +91,13 @@
       }
       const r = coerce(field, src[field.key]);
       if (r.error) errors.push({ key: field.key, message: r.error });
-      else value[field.key] = r.value;
+      else {
+        value[field.key] = r.value;
+        if (r.extraOption) newOptions.push({ key: field.key, value: r.extraOption });
+      }
     }
     if (partial && Object.keys(src).length === 0) errors.push({ key: '', message: '没有需要更新的字段' });
-    return { valid: errors.length === 0, value, errors };
+    return { valid: errors.length === 0, value, errors, newOptions };
   }
 
   const RESERVED = new Set([

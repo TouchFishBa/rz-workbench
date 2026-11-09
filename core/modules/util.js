@@ -93,6 +93,9 @@
     if (/今天|今日|当天/.test(s)) return { ...endOf(today, today), label: '今天', period: 'day' };
     if (/昨天|昨日/.test(s)) { const f = today - DAY; return { ...endOf(f, f), label: '昨天', period: 'day' }; }
     if (/前天/.test(s)) { const f = today - 2 * DAY; return { ...endOf(f, f), label: '前天', period: 'day' }; }
+    if (/大后天/.test(s)) { const f = today + 3 * DAY; return { ...endOf(f, f), label: '大后天', period: 'day' }; }
+    if (/后天/.test(s)) { const f = today + 2 * DAY; return { ...endOf(f, f), label: '后天', period: 'day' }; }
+    if (/明天|明日|次日/.test(s)) { const f = today + DAY; return { ...endOf(f, f), label: '明天', period: 'day' }; }
     if (/上周|上个星期|上一周/.test(s)) {
       const f = startOfWeek(base) - 7 * DAY, t = startOfWeek(base) - 1;
       return { ...endOf(f, t), label: '上周', period: 'week' };
@@ -134,6 +137,58 @@
       return { ...endOf(f, f), label: `${m[1]}月${m[2]}日`, period: 'day' };
     }
     return null;
+  }
+
+  /**
+   * 解析「明天早上9点」「后天10点」「11月12日 15:30」这类精确时间点，
+   * 返回 { ts, label }（**本机本地时间**）。此前只有整天区间，模型又常把
+   * system prompt 里的 UTC ISO 当成本地时间，导致「早上9点」被写成 17:00。
+   */
+  function parseDateTime(text, now) {
+    const base = now || Date.now();
+    const s = str(text);
+    if (!s) return null;
+    const today = startOfDay(base);
+
+    let day = null;
+    if (/大后天/.test(s)) day = today + 3 * DAY;
+    else if (/后天/.test(s)) day = today + 2 * DAY;
+    else if (/明天|明日|次日/.test(s)) day = today + DAY;
+    else if (/今天|今日|今晚|今早/.test(s)) day = today;
+    else if (/昨天|昨日/.test(s)) day = today - DAY;
+    else {
+      const ymd = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (ymd) day = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])).getTime();
+      else {
+        const md = s.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
+        if (md) day = new Date(new Date(base).getFullYear(), Number(md[1]) - 1, Number(md[2])).getTime();
+      }
+    }
+    if (day === null) return null;
+
+    let hour = null, minute = 0;
+    const hm = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
+    const han = s.match(/(\d{1,2})\s*[点时]\s*(?:(\d{1,2})\s*分?|(半)|(刻))?/);
+    if (hm) { hour = Number(hm[1]); minute = Number(hm[2]); }
+    else if (han) {
+      hour = Number(han[1]);
+      if (han[2] !== undefined) minute = Number(han[2]);
+      else if (han[3]) minute = 30;
+      else if (han[4]) minute = 15;
+    }
+    const isAfternoon = /下午|傍晚|晚上|夜里/.test(s);
+    const isNoon = /中午/.test(s);
+    if (hour === null) {
+      if (isNoon) hour = 12;
+      else if (isAfternoon) hour = 20;
+      else if (/早上|上午|凌晨/.test(s)) hour = 9;
+      else return null;   // 「明天」本身不是时间点，交给整天区间
+    } else if (isAfternoon && hour < 12) hour += 12;
+    else if (isNoon && hour < 11) hour += 12;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    const d = new Date(day);
+    d.setHours(hour, minute, 0, 0);
+    return { ts: d.getTime(), label: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(hour)}:${pad(minute)}` };
   }
 
   function inRange(ts, range) {
@@ -180,7 +235,7 @@
 
   const Util = {
     DAY, uid, clone, str, num, esc, pad, toTime, startOfDay, startOfWeek, startOfMonth, startOfYear,
-    plus, fmtDate, fmtMoney, dayKey, parsePeriod, inRange, extractUrl, extractAmount,
+    plus, fmtDate, fmtMoney, dayKey, parsePeriod, parseDateTime, inRange, extractUrl, extractAmount,
     splitTags, unique, slug, pick, compareVersion,
   };
   NS.Util = Util;

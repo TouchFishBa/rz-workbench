@@ -20,8 +20,9 @@
     {
       match: /待办|任务|todo|todolist|事项/i,
       fields: [
-        ['title', '标题', 'text', true], ['status', '状态', 'enum:待办,进行中,已完成', false],
-        ['dueAt', '截止日期', 'datetime', false], ['priority', '优先级', 'enum:高,中,低', false],
+        ['title', '标题', 'text', true], ['status', '状态', 'enum:待办,进行中,已完成,已过期', false],
+        ['dueAt', '截止日期', 'datetime', false], ['remindAt', '提醒时间', 'datetime', false],
+        ['priority', '优先级', 'enum:高,中,低', false],
         ['tags', '标签', 'tags', false], ['note', '备注', 'textarea', false],
       ],
     },
@@ -138,6 +139,15 @@
         options: [], agentHint: `${name}的${label}`,
       }));
     }
+    // 枚举字段给一个合理默认值：优先级默认「中」，状态默认第一个选项。
+    // 模型没填或填了别的值时不会整条写入失败，也不会反过来逼用户选优先级。
+    for (const f of fields) {
+      if (f.type !== 'enum' || !Array.isArray(f.options) || !f.options.length) continue;
+      if (f.default === null || f.default === undefined || f.default === '') {
+        f.default = /优先级|priority|难度|等级/i.test(f.key + ' ' + f.label)
+          ? '中' : U.str(f.options[0].value !== undefined ? f.options[0].value : f.options[0]);
+      }
+    }
     // 至少有一个必填主字段与一个时间字段
     if (!fields.some((f) => f.required)) fields[0].required = true;
     const primary = (fields.find((f) => f.type === 'text') || fields[0]).key;
@@ -200,6 +210,79 @@
       });
     }
 
+    /**
+     * 幂等升级早期生成的自定义模块：补「提醒时间」字段、补「已过期」状态、
+     * 给枚举补默认值。只改结构定义，已录入的数据一行不动。
+     */
+    ensureUpgrades() {
+      let upgraded = 0;
+      for (const [id, rec] of Object.entries(this.registry.manifest.modules)) {
+        if (!rec || !rec.custom || !rec.customDef || !rec.customDef.schema) continue;
+        const def = U.clone(rec.customDef);
+        const fields = Array.isArray(def.schema.fields) ? def.schema.fields : null;
+        if (!fields || !fields.length) continue;
+        let changed = false;
+        const hasKey = (k) => fields.some((f) => f.key === k);
+        const isTodo = /待办|任务|todo/i.test(U.str(def.metadata && def.metadata.name) + ' ' + id);
+        if (isTodo && !hasKey('remindAt')) {
+          const at = fields.findIndex((f) => f.key === 'dueAt');
+          const nf = {
+            key: 'remindAt', label: '提醒时间', type: 'datetime', required: false, autoNow: false,
+            options: [], default: null, placeholder: '', hint: '到点会弹窗提醒', agentHint: '提醒时间',
+          };
+          if (at >= 0) fields.splice(at + 1, 0, nf); else fields.push(nf);
+          changed = true;
+        }
+        for (const f of fields) {
+          if (f.type !== 'enum') continue;
+          const opts = Array.isArray(f.options) ? f.options : (f.options = []);
+          const vals = opts.map((o) => U.str(o.value !== undefined ? o.value : o));
+          if (/状态|status/i.test(f.key + ' ' + f.label) && !vals.includes('已过期')) {
+            opts.push({ value: '已过期', label: '已过期' });
+            changed = true;
+          }
+          if (f.default === null || f.default === undefined || f.default === '') {
+            f.default = /优先级|priority|难度|等级/i.test(f.key + ' ' + f.label) ? '中' : (vals[0] || '');
+            changed = true;
+          }
+        }
+        if (!changed) continue;
+        def.schema.fields = fields;
+        const [a, b, c] = U.str(def.metadata.version).split('.').map((x) => Number(x) || 0);
+        def.metadata.version = `${a}.${b}.${c + 1}`;
+        const r = this.registry.upgrade(id, def);
+        if (E.isOk(r)) { upgraded += 1; this._repairTimes(id, def, isTodo); }
+      }
+      return upgraded;
+    }
+
+    /**
+     * 一次性补偿：早期模型把 system prompt 里的 UTC 当本地时间，
+     * 「明天早上9点」被存成 17:00。标题里能解析出明确本地时间、且与存储值
+     * 正好差 8 小时时改回来；同时给没有提醒时间的记录补上 remindAt。
+     */
+    _repairTimes(id, def, isTodo) {
+      if (!isTodo) return;
+      let rows = [];
+      try {
+        const q = this.registry.invoke(id, 'query', { limit: 10000 }, { actor: 'system' });
+        if (E.isOk(q) && q.data && Array.isArray(q.data.items)) rows = q.data.items;
+      } catch { return; }
+      for (const row of rows) {
+        if (!row || row.remindAt) continue;
+        const parsed = U.parseDateTime(U.str(row[def.schema.primary] || ''), U.toTime(row.createdAt) || Date.now());
+        const due = U.toTime(row.dueAt);
+        const patch = {};
+        if (parsed && due !== null && Math.abs(due - parsed.ts) === 8 * 3600000) {
+          patch.dueAt = parsed.ts;
+          patch.remindAt = parsed.ts;
+        } else if (due !== null) patch.remindAt = due;
+        if (!Object.keys(patch).length) continue;
+        try { this.registry.invoke(id, 'mutate', { action: 'update', payload: { id: row.id, patch } }, { actor: 'system' }); }
+        catch { /* 单条失败不阻断升级 */ }
+      }
+    }
+
     /** 修改自定义模块（版本递增，数据不动） */
     modify(id, patch) {
       return E.attempt(() => {
@@ -213,10 +296,18 @@
         if (Array.isArray(patch.fields) && patch.fields.length) {
           base.schema.fields = patch.fields.map((f, i) => {
             const type = NS.Schema.TYPES.includes(f.type) ? f.type : 'text';
+            const options = Array.isArray(f.options) ? f.options : [];
+            let def = f.default === undefined ? null : f.default;
+            // 默认值必须仍在新的枚举里，否则下一次写入会落到不存在的值上
+            if (type === 'enum' && def !== null && options.length && !options.some((o) => U.str(o.value !== undefined ? o.value : o) === U.str(def))) {
+              def = U.str(options[0].value !== undefined ? options[0].value : options[0]);
+            }
+            if (type === 'enum' && def === null && options.length) def = U.str(options[0].value !== undefined ? options[0].value : options[0]);
             return {
               key: U.str(f.key) || ('field' + i), label: U.str(f.label) || ('字段' + i), type,
-              required: !!f.required, autoNow: !!f.autoNow, options: Array.isArray(f.options) ? f.options : [],
-              agentHint: '', default: null, placeholder: '', hint: '',
+              required: !!f.required, autoNow: !!f.autoNow, options,
+              agentHint: U.str(f.agentHint), default: def,
+              placeholder: U.str(f.placeholder), hint: U.str(f.hint),
             };
           });
         }

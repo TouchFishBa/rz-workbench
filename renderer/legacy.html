@@ -5,7 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LOCAL BENCH · 本地项目启动工作台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FFF3DF'/%3E%3Ctext x='16' y='23' font-size='19' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%23F2683C'%3ER%3C/text%3E%3C/svg%3E">
+  <script>
+    // 工作台以 iframe 嵌入时，隐藏与外层 Shell 重复的品牌、主题与窗口控制按钮
+    if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('is-embed');
+  </script>
   <link rel="stylesheet" href="styles.css">
+  <style>
+    /* 嵌入模式：旧页面只保留「搜索 + 运行状态」这一条工具条，业务功能完全不动 */
+    .is-embed .app { grid-template-rows: 44px minmax(0, 1fr); }
+    .is-embed .titlebar { gap: var(--s3); padding: 0 var(--s4); }
+    .is-embed .brand,
+    .is-embed #themeBtn,
+    .is-embed .win-controls,
+    .is-embed .side-bottom .storage,
+    .is-embed .workspace-head .eyebrow,
+    .is-embed .workspace-head .view-heading p { display: none !important; }
+    .is-embed .global-search { max-width: 360px; height: 30px; }
+    .is-embed .workspace-head { padding-top: var(--s3); padding-bottom: var(--s3); }
+    .is-embed .view-heading h1 { margin: 0; font-size: 20px; }
+  </style>
 </head>
 <body>
   <div class="app">
@@ -111,8 +129,8 @@
             <div class="console-tools">
               <div class="stream-tabs" id="streamTabs" role="group" aria-label="日志流筛选">
                 <button data-stream="all" class="is-active">全部</button>
-                <button data-stream="stdout">输出</button>
-                <button data-stream="stderr">错误</button>
+                <button data-stream="normal" title="正常输出（含写到 stderr 的 INFO 日志）">输出</button>
+                <button data-stream="problem" title="按内容识别出的错误与警告">异常</button>
               </div>
               <label class="log-search">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.6"/><path d="m13.2 13.2 4 4"/></svg>
@@ -143,6 +161,7 @@
   <script src="icons.js"></script>
   <script src="demo.js"></script>
   <script src="api.js"></script>
+  <script src="log-level.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

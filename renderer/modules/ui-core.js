@@ -15,7 +15,9 @@
     wallet: '<rect x="2.5" y="5" width="15" height="11" rx="2"/><path d="M2.5 8h15M13.5 11.5h1.5"/>',
     clock: '<circle cx="10" cy="10" r="7.3"/><path d="M10 5.8V10l2.8 1.8"/>',
     terminal: '<rect x="2.5" y="3.5" width="15" height="13" rx="1.6"/><path d="m6 8 2.4 2L6 12M10.5 12.5h3.5"/>',
-    settings: '<circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M15.3 4.7L14 6M6 14l-1.3 1.3"/>',
+    // 八齿齿轮：外轮廓 + 中心轴孔（区别于之前的太阳形放射线图标）
+    settings: '<path d="M7.51 3.99L8.35 1.87L11.65 1.87L12.49 3.99L14.58 3.08L16.92 5.42L16.01 7.51L18.13 8.35L18.13 11.65L16.01 12.49L16.92 14.58L14.58 16.92L12.49 16.01L11.65 18.13L8.35 18.13L7.51 16.01L5.42 16.92L3.08 14.58L3.99 12.49L1.87 11.65L1.87 8.35L3.99 7.51L3.08 5.42L5.42 3.08Z"/><circle cx="10" cy="10" r="2.9"/>',
+    panelLeft: '<rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7.5 3v14M12.2 7.8l-2 2.2 2 2.2"/>',
     plus: '<path d="M10 4.5v11M4.5 10h11"/>',
     search: '<circle cx="9" cy="9" r="5.6"/><path d="m13.2 13.2 4 4"/>',
     edit: '<path d="M12.8 4.6 15.4 7.2M4 16l.9-3.4 8-8a1.6 1.6 0 0 1 2.3 0l1.2 1.2a1.6 1.6 0 0 1 0 2.3l-8 8z"/>',
@@ -35,6 +37,7 @@
     heart: '<path d="M10 16.5S3.2 12.6 3.2 8.1A3.5 3.5 0 0 1 10 6a3.5 3.5 0 0 1 6.8 2.1c0 4.5-6.8 8.4-6.8 8.4z"/>',
     gamepad: '<rect x="2.3" y="6.5" width="15.4" height="8" rx="3"/><path d="M6.3 9v3.2M4.7 10.6h3.2M13.4 9.8v.2M15 12v.2"/>',
     film: '<rect x="2.5" y="3.8" width="15" height="12.4" rx="1.4"/><path d="M6.2 3.8v12.4M13.8 3.8v12.4M2.5 10h15"/>',
+    image: '<rect x="2.5" y="3.5" width="15" height="13" rx="2"/><circle cx="7" cy="8" r="1.4"/><path d="m3.5 14 4.2-4 3 2.7 2.6-2.3 3.2 3.6"/>',
     activity: '<path d="M2.5 10h3l2-5 3.4 10 2.2-5h4.4"/>',
     list: '<path d="M7 5.5h10M7 10h10M7 14.5h10M3.4 5.5h.2M3.4 10h.2M3.4 14.5h.2"/>',
     shield: '<path d="M10 2.6 16 5v4.4c0 3.6-2.4 6.2-6 8-3.6-1.8-6-4.4-6-8V5z"/><path d="m7.5 10 1.8 1.8 3.4-3.6"/>',
@@ -53,15 +56,39 @@
   function fmtMoney(v) { return U.fmtMoney(v); }
 
   // ---------- Toast ----------
+  const TOAST_LIMIT = 3;
+  function fadeToast(el) {
+    if (!el || !el.isConnected) return;
+    el.classList.add('is-out');
+    setTimeout(() => el.remove(), 220);
+  }
+  /**
+   * 相同内容在屏幕上时只重置计时器、不新增节点；最多同时保留 TOAST_LIMIT 条。
+   * 否则网络不通时反复点「测试连接」会在右下角堆一摞一模一样的「连接失败」。
+   */
   function toast(title, message, kind) {
     const box = document.getElementById('toasts');
     if (!box) return;
+    const key = `${title}|${message || ''}|${kind || 'ok'}`;
+    for (const prev of [...box.children]) {
+      if (prev.dataset.toastKey === key && !prev.classList.contains('is-out')) {
+        clearTimeout(prev._toastTimer);
+        prev._toastTimer = setTimeout(() => fadeToast(prev), 3200);
+        return;
+      }
+    }
+    while (box.children.length >= TOAST_LIMIT) {
+      const oldest = box.firstElementChild;
+      clearTimeout(oldest._toastTimer);
+      oldest.remove();
+    }
     const el = document.createElement('div');
     el.className = 'toast';
     el.dataset.kind = kind || 'ok';
+    el.dataset.toastKey = key;
     el.innerHTML = `<b>${esc(title)}</b>${message ? `<span>${esc(message)}</span>` : ''}`;
+    el._toastTimer = setTimeout(() => fadeToast(el), 3200);
     box.appendChild(el);
-    setTimeout(() => { el.classList.add('is-out'); setTimeout(() => el.remove(), 220); }, 3200);
   }
   function failToast(result, fallback) {
     const msg = result && result.error ? result.error.message : (fallback || '操作失败');
@@ -116,7 +143,11 @@
 
   // ---------- 表单 ----------
   function toInput(ts) {
-    const t = U.toTime(ts) || Date.now();
+    // 没给时间就留空，别偷偷填「当前时刻」：以前表单一打开就把截止时间写成 now，
+    // 用户确认后又按本地解析一遍，时间就被这样悄悄改掉了。
+    if (ts === null || ts === undefined || ts === '') return '';
+    const t = U.toTime(ts);
+    if (t === null) return '';
     const d = new Date(t);
     const p = (n) => (n < 10 ? '0' + n : String(n));
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -154,7 +185,7 @@
       if (!el) continue;
       if (f.type === 'boolean') out[f.key] = !!el.checked;
       else if (f.type === 'tags') out[f.key] = U.splitTags(el.value);
-      else if (f.type === 'date' || f.type === 'datetime') out[f.key] = el.value ? new Date(el.value).getTime() : Date.now();
+      else if (f.type === 'date' || f.type === 'datetime') out[f.key] = el.value ? new Date(el.value).getTime() : '';
       else out[f.key] = el.value;
     }
     return out;
@@ -302,10 +333,149 @@
       <div class="chart-legend"><span><i style="background:${color}"></i>${key === 'balance' ? '结余' : key === 'income' ? '收入' : '支出'}趋势</span><span>单位：¥</span></div>`;
   }
 
+  /* ============================================================
+   * 主题化下拉菜单：替代原生 <select>，避免操作系统绘制的蓝色高亮弹层。
+   * 全部用主题变量着色，内联 SVG 图标，键盘可操作，不依赖任何外部库。
+   * ============================================================ */
+  let activeSelect = null, selectDocBound = false;
+  const CHEVRON = '<svg class="wb-select-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const CHECK = '<svg class="wb-select-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.2 3.2L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function bindSelectDoc() {
+    if (selectDocBound) return;
+    selectDocBound = true;
+    document.addEventListener('pointerdown', (e) => {
+      if (activeSelect && !activeSelect.root.contains(e.target)) activeSelect.close();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (activeSelect && e.key === 'Escape') {
+        e.preventDefault();
+        const s = activeSelect;
+        s.close();
+        s.focus();
+      }
+    });
+  }
+  function closeSelectMenus() { if (activeSelect) activeSelect.close(); }
+
+  /**
+   * @param {HTMLElement} host 占位容器
+   * @param {object} o { id, className, ariaLabel, title, placement:'top'|'bottom',
+   *                     align:'left'|'right', options:[{value,label,hint}], value, onSelect }
+   * @returns {{root,getValue,setValue,setOptions,label,close,focus,destroy}}
+   */
+  function selectMenu(host, o) {
+    const opt = o || {};
+    let items = (opt.options || []).map((x) => ({ ...x, value: String(x.value) }));
+    let value = opt.value != null ? String(opt.value) : (items[0] ? items[0].value : '');
+    let cursor = -1;
+    bindSelectDoc();
+
+    host.innerHTML = '';
+    const root = document.createElement('div');
+    root.className = 'wb-select' + (opt.className ? ' ' + opt.className : '');
+    if (opt.id) root.id = opt.id;
+    if (opt.title) root.title = opt.title;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wb-select-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    if (opt.ariaLabel) btn.setAttribute('aria-label', opt.ariaLabel);
+    const labelEl = document.createElement('span');
+    labelEl.className = 'wb-select-label';
+    btn.appendChild(labelEl);
+    btn.insertAdjacentHTML('beforeend', CHEVRON);
+    const menu = document.createElement('div');
+    menu.className = 'wb-select-menu' + (opt.placement === 'top' ? ' is-top' : '') + (opt.align === 'right' ? ' is-right' : '');
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    root.append(btn, menu);
+    host.appendChild(root);
+
+    const find = (v) => items.find((x) => x.value === String(v));
+    const label = () => { const it = find(value); return it ? it.label : (items[0] ? items[0].label : ''); };
+    function paintLabel() { labelEl.textContent = label(); }
+    function renderMenu() {
+      menu.innerHTML = items.map((it, i) => `<button type="button" class="wb-select-option${i === cursor ? ' is-cursor' : ''}" role="option" data-i="${i}" data-value="${esc(it.value)}" aria-selected="${it.value === value}">
+        <span class="wb-select-option-label">${esc(it.label)}${it.hint ? `<small>${esc(it.hint)}</small>` : ''}</span>
+        ${it.value === value ? CHECK : ''}
+      </button>`).join('');
+    }
+    function close() {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      cursor = -1;
+      renderMenu();
+      if (activeSelect === api) activeSelect = null;
+    }
+    function open() {
+      if (activeSelect && activeSelect !== api) activeSelect.close();
+      cursor = Math.max(0, items.findIndex((x) => x.value === value));
+      renderMenu();
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      activeSelect = api;
+    }
+    function move(d) {
+      if (!items.length) return;
+      cursor = (cursor + d + items.length) % items.length;
+      renderMenu();
+      const el = menu.querySelector('.is-cursor');
+      if (el) el.scrollIntoView({ block: 'nearest' });
+    }
+    function choose(i) {
+      const it = items[i];
+      if (!it) return;
+      const changed = it.value !== value;
+      value = it.value;
+      paintLabel();
+      close();
+      if (changed && typeof opt.onSelect === 'function') opt.onSelect(value, it, api);
+    }
+    btn.addEventListener('click', () => { if (menu.hidden) open(); else close(); });
+    btn.addEventListener('keydown', (e) => {
+      if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) return;
+      e.preventDefault();
+      if (menu.hidden) { open(); return; }
+      if (e.key === 'ArrowDown') move(1);
+      else if (e.key === 'ArrowUp') move(-1);
+      else choose(cursor >= 0 ? cursor : items.findIndex((x) => x.value === value));
+    });
+    menu.addEventListener('click', (e) => {
+      const b = e.target.closest('.wb-select-option');
+      if (b) choose(Number(b.dataset.i));
+    });
+
+    const api = {
+      root, close, focus: () => btn.focus(), label,
+      getValue: () => value,
+      setValue(v) { value = String(v); paintLabel(); if (menu.hidden) renderMenu(); },
+      setOptions(next, v) {
+        items = (next || []).map((x) => ({ ...x, value: String(x.value) }));
+        if (v != null) value = String(v);
+        paintLabel(); renderMenu();
+      },
+      destroy() { if (activeSelect === api) activeSelect = null; root.remove(); },
+    };
+    paintLabel();
+    renderMenu();
+    return api;
+  }
+
+  const AVATAR_PRESETS = [
+    { id: 'c1', label: '暖橙', text: '秘' },
+    { id: 'c2', label: '海蓝', text: 'AI' },
+    { id: 'c3', label: '竹绿', text: '助' },
+    { id: 'c4', label: '藕紫', text: '小' },
+    { id: 'c5', label: '朱红', text: '台' },
+    { id: 'c6', label: '石墨', text: 'A' },
+  ];
   const UI = {
     icon, esc, fmtDate, fmtMoney, toast, failToast, modal, closeModal, confirm,
     form, formModal, fieldInput, collect, toInput, download, pickFile, csv,
-    empty, tagRow, debounce,
+    empty, tagRow, debounce, selectMenu, closeSelectMenus,
+    avatarPresets: () => AVATAR_PRESETS.map((x) => ({ ...x })),
     charts: { bar: chartBar, pie: chartPie, line: chartLine, palette: PALETTE },
   };
   root.UI = UI;

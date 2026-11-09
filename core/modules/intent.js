@@ -9,9 +9,10 @@
   const NS = (root.WBCore = root.WBCore || {});
   const U = NS.Util;
 
-  const CREATION_RE = /(我想|我要|帮我|能不能|可以不可以|能不能帮我|给我|需要|新建一个|新建|创建一个|创建|生成|加一个|加个|做一个|做个|整一个|开发一个)/;
-  const CREATION_OBJ_RE = /(记录|记一记|管理|跟踪|追踪|模块|功能|清单|台账|表|看板|本子|打卡)/;
-  const MUTATE_RE = /(记一笔|记一下|记一记|记录一下|帮我记|记下|新增|添加|加一个|加个|把.+收入|把.+加到|收录|收藏|录一笔|补一笔|花了|花掉|买了|付了|赚了|收到了|进了账)/;
+  const CREATION_RE = /(我想|我要|帮我|能不能|可以不可以|能不能帮我|给我|需要|新建一个|新建|创建一个|创建|生成|加一个|加个|做一个|做个|整一个|开发一个|整一个|来一个)/;
+  // 「待办 / 事项 / 提醒」也算模块宾语：以前「帮我加个待办」会因为缺「模块」二字
+  // 掉到写数据分支，变成往生活琐事里记一条。
+  const CREATION_OBJ_RE = /(记录|记一记|管理|跟踪|追踪|模块|功能|清单|台账|表|看板|本子|打卡|待办|事项|任务|todo|备忘|提醒)/i;
   const QUERY_RE = /(什么|多少|哪里|哪儿|几|吗|呢|查|看看|列出|有哪些|统计|汇总|总共|一共|是做什么|干嘛|怎么花|查一下|有没有)/;
 
   const PREFIX_RE = /^(好的|那|然后|请|麻烦|帮我|我想|我要|给我|能不能|可以|记得|记一下|记一笔|记录一下|记录|新增|添加|加一个|加个|收录|收入|收藏|把|将|把那个|来一条)\s*/;
@@ -80,7 +81,9 @@
     const m = s.match(/(?:在|去了|到了|到|前往)\s*([^，。；、\s]{2,20}?)(?:玩|吃饭|见面|看|跑|走|了|，|。|$)/);
     return m ? tidy(m[1]) : '';
   }
-  function timeForMutation(period, now) {
+  function timeForMutation(period, now, precise) {
+    // 精确时间点优先：「明天早上9点」必须写 09:00，而不是「当前时刻」或 UTC+8 后的 17:00
+    if (precise && Number.isFinite(precise.ts)) return precise.ts;
     if (!period) return now;
     const tod = now - U.startOfDay(now);
     return Math.min(period.from + tod, period.to);
@@ -89,12 +92,25 @@
   class IntentEngine {
     constructor(registry) { this.registry = registry; }
 
+    /** 找到第一个可修改的自定义模块状态枚举（离线兜底用） */
+    _findEnumModule() {
+      for (const m of this.registry.modules.values()) {
+        if (m.state !== 'enabled' || m.id === 'agent') continue;
+        const rec = this.registry.manifest.modules[m.id];
+        if (!rec || !rec.custom) continue;
+        const field = m.schema.fields.find((f) => f.type === 'enum' && /状态|status/i.test(f.key + ' ' + f.label));
+        if (field) return { mod: m, field };
+      }
+      return null;
+    }
+
     /** @returns Intent（纯数据，可直接序列化给前端 / LLM 回退） */
     parse(text, options) {
       const o = options || {};
       const now = o.now || Date.now();
       const s = U.str(text);
       const period = U.parsePeriod(s, now);
+      const precise = U.parseDateTime(s, now);
       const moduleByKeyword = this.registry.findByKeyword(s);
       const empty = (extra) => Object.assign({
         kind: 'unknown', moduleId: null, action: null, params: {}, payload: null,
@@ -113,13 +129,29 @@
         });
       }
 
-      // ---- 自然语言创建新模块（必须早于写数据分支，且不能误吞「记一下今天的会议」） ----
+      // ---- 自然语言创建新模块（必须早于写数据分支） ----
       const wantsCreate = CREATION_RE.test(s) && CREATION_OBJ_RE.test(s);
-      const explicitModule = /模块|功能|看板|台账/.test(s) && /新建|创建|生成|加一个|整一个|做一个|开发一个/.test(s);
-      const concreteWrite = /(记一笔|录一笔|记一下|记录一下|记一记|帮我记|记下|花了|买了|付了|赚了|收入导航|收入网址)/.test(s)
+      const explicitModule = /模块|功能|看板|台账|清单/.test(s) && /新建|创建|生成|加一个|加个|整一个|做一个|做个|开发一个/.test(s);
+      // 只有明确的记账 / 收录动作（或金额 / 网址）才是「写一条数据」。
+      // 以前例句里带一句「记一下」就一票否决，导致「帮我加一个待办模块」被当成记事项。
+      const concreteWrite = /(记一笔|录一笔|补一笔|花了|花掉|付了|买了|赚了|收入导航|收入网址|把.+收入|把.+加到)/.test(s)
         || /\d+(?:\.\d+)?\s*(?:元|块钱|块|¥)/.test(s) || /https?:\/\//.test(s);
       if ((wantsCreate || explicitModule) && !concreteWrite && !/把.+(收入|加到)/.test(s)) {
         return empty({ kind: 'create-module', confidence: 0.9, explain: '识别为「创建新模块」意图', target: s });
+      }
+
+      // ---- 扩展自定义模块的状态枚举：「状态应该新增一个已过期」 ----
+      const wantsOption = /(?:状态|选项|枚举)[^。！？]{0,10}(?:新增|增加|添加|加一个|加个|加上|多一个)|(?:新增|增加|添加|加一个|加个|加上|多一个)[^。！？]{0,8}(?:状态|选项|枚举)/.test(s);
+      if (wantsOption) {
+        const hit = s.match(/(?:新增|增加|添加|加一个|加个|加上|多一个)\s*(?:一个|个|种)?\s*[「"'']?([^「」"'，。！？\s]{1,12})/);
+        const target = this._findEnumModule();
+        if (target && hit && hit[1]) {
+          return empty({
+            kind: 'modify-schema', confidence: 0.85,
+            explain: `识别为「给${target.mod.metadata.name}新增状态选项」`,
+            moduleId: target.mod.id, fieldKey: target.field.key, addOptions: [hit[1]],
+          });
+        }
       }
       // 疑问句一律走查询，避免「昨天花了多少钱」被当成记账
       const isQuestion = /(多少|哪里|哪儿|什么|几笔|几条|吗|呢|？|\?|查一下|查查|列出|有哪些|统计|汇总|是不是|有没有)/.test(s);
@@ -143,8 +175,31 @@
 
       // ---- 写操作：记账 ----
       if (!isQuestion && /(记一笔|录一笔|补一笔|花了|花掉|付了|买了|消费|支出|赚了|发了工资|收入了|进账|报销|退款)/.test(s) && /(账|花了|元|块|¥|\d)/.test(s)) {
-        const amount = extractAmountSmart(s);
         const isIncome = /收入|赚了|工资|奖金|报销|退款|进账|发了/.test(s) && !/花了|支出|付了|买了/.test(s);
+        const occurredAt = timeForMutation(period, now, precise);
+        // 一句话里说了多笔（例如「买菜 99，打车 20」）：拆开后各自抽取金额，一次写入多条
+        const parts = s.split(/[，,、;；]|还有|另外|再加|以及|顺便/).map((x) => x.trim()).filter(Boolean);
+        if (parts.length > 1) {
+          const multi = [];
+          for (const seg of parts) {
+            const a = extractAmountSmart(seg);
+            if (a === null) continue;
+            const segNote = tidy(seg.replace(/(记一笔|录一笔|补一笔|帮我记|记一下|花了|花掉|付了|赚了)/g, '').replace(/\d+(?:\.\d+)?\s*(?:元|块钱|块|¥)?/g, ''));
+            multi.push({
+              amount: a, type: isIncome ? 'income' : 'expense',
+              category: isIncome ? (/工资|薪资/.test(seg) ? '工资' : '其他') : inferCategory(seg),
+              occurredAt, note: segNote || seg,
+            });
+          }
+          if (multi.length > 1) {
+            return empty({
+              kind: 'mutate', moduleId: 'ledger', action: 'create', confidence: 0.9,
+              explain: `识别为「新增 ${multi.length} 条收支记录」`,
+              payload: multi[0], payloads: multi, warnings: [],
+            });
+          }
+        }
+        const amount = extractAmountSmart(s);
         const note = tidy(s.replace(/(记一笔|录一笔|补一笔|帮我记|记一下|花了|花掉|付了|赚了)/g, '').replace(/\d+(?:\.\d+)?\s*(?:元|块钱|块|¥)?/g, ''));
         const warnings = [];
         if (amount === null) warnings.push('未识别到金额，请在确认前补全');
@@ -155,11 +210,36 @@
             amount: amount === null ? 0 : amount,
             type: isIncome ? 'income' : 'expense',
             category: isIncome ? (/工资|薪资/.test(s) ? '工资' : '其他') : inferCategory(s),
-            occurredAt: timeForMutation(period, now),
+            occurredAt,
             note: note || s,
           },
           warnings,
         });
+      }
+
+      // ---- 写操作：待办类自定义模块（有具体时间就同时写截止时间与提醒时间） ----
+      const todoMod = [...this.registry.modules.values()].find((m) =>
+        m.state === 'enabled' && m.id !== 'agent'
+        && /待办|任务|todo/i.test(m.metadata.name + ' ' + m.metadata.id)
+        && m.schema.fields.some((f) => f.key === 'title' || f.key === 'name'));
+      if (!isQuestion && todoMod && /(记一下|记一记|记录一下|记下|帮我记|提醒我|记得|别忘|新增一条|加一条)/.test(s)) {
+        const primary = todoMod.schema.primary;
+        const title = tidy(stripPrefix(s)
+          .replace(/^(今天|明天|后天|大后天)/, '')
+          .replace(/(早上|上午|中午|下午|晚上)?\d{1,2}\s*[点时](半|\d{1,2}\s*分?)?/g, '')
+          .replace(/提醒我|记得|别忘|开会前/g, '')) || tidy(stripPrefix(s)) || '待办事项';
+        const payload = {};
+        for (const f of todoMod.schema.fields) {
+          if (f.key === primary) payload[f.key] = title;
+          else if (f.key === 'remindAt' && precise) payload[f.key] = precise.ts;
+          else if (precise && /due|截止|到期|deadline|remind/i.test(f.key + ' ' + f.label)) payload[f.key] = precise.ts;
+          else if (f.type === 'enum' && /状态|status/i.test(f.key + ' ' + f.label)) payload[f.key] = U.str((f.options[0] || {}).value || f.options[0] || '待办');
+          else if (f.type === 'enum' && /优先级|priority/i.test(f.key + ' ' + f.label)) payload[f.key] = /很急|紧急|着急|重要|优先级很高|高优先级/.test(s) ? '高' : '中';
+          else if (f.type === 'tags') payload[f.key] = [];
+          else if (f.type === 'boolean') payload[f.key] = false;
+          else if (f.required) payload[f.key] = '';
+        }
+        return empty({ kind: 'mutate', moduleId: todoMod.id, action: 'create', confidence: 0.86, explain: '识别为「新增一条待办」', payload, warnings: [] });
       }
 
       // ---- 写操作：生活琐事 ----
@@ -169,7 +249,7 @@
           kind: 'mutate', moduleId: 'life', action: 'create', confidence: 0.85,
           explain: '识别为「新增一条生活琐事」',
           payload: {
-            title: title || '日常记录', occurredAt: timeForMutation(period, now),
+            title: title || '日常记录', occurredAt: timeForMutation(period, now, precise),
             location: extractLocation(s), participants: ['自己'],
             description: s, tags: inferTags(s),
           },
@@ -185,7 +265,8 @@
         const payload = {};
         for (const f of m.schema.fields) {
           if (f.key === primary) payload[f.key] = body || '新记录';
-          else if (f.autoNow) payload[f.key] = now;
+          else if (f.autoNow) payload[f.key] = precise ? precise.ts : now;
+          else if (precise && /due|截止|到期|提醒|remind/i.test(f.key + ' ' + f.label)) payload[f.key] = precise.ts;
           else if (f.type === 'tags') payload[f.key] = [];
           else if (f.type === 'number') payload[f.key] = 0;
           else if (f.type === 'enum') payload[f.key] = f.options.length ? U.str(f.options[0].value || f.options[0]) : '';

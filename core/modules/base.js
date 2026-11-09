@@ -105,6 +105,12 @@
       });
     }
 
+    /** 写入时遇到枚举里还没有的新状态值：把值补进 schema，让下拉框/看板自动扩展 */
+    _extendEnums(additions) {
+      if (!additions || !additions.length || !this.registry || typeof this.registry.extendEnumOptions !== 'function') return;
+      try { this.registry.extendEnumOptions(this.id, additions); } catch { /* 结构扩展失败不影响本次写入 */ }
+    }
+
     _rows() {
       if (this.adapter) {
         const r = this.adapter.query({});
@@ -173,6 +179,7 @@
     _create(input) {
       const v = S.validate(this.schema, input, {});
       if (!v.valid) return E.fail('VALIDATION_ERROR', v.errors.map((e) => e.message).join('；'), v.errors);
+      this._extendEnums(v.newOptions);
       let row = Object.assign({}, v.value);
       const now = Date.now();
       for (const f of this.schema.fields) {
@@ -194,6 +201,7 @@
       if (i === -1) return E.fail('NOT_FOUND', '记录不存在');
       const v = S.validate(this.schema, patch, { partial: true });
       if (!v.valid) return E.fail('VALIDATION_ERROR', v.errors.map((e) => e.message).join('；'), v.errors);
+      this._extendEnums(v.newOptions);
       let merged = Object.assign({}, rows[i], v.value, { updatedAt: Date.now(), _sample: false });
       if (typeof this.hooks.beforeUpdate === 'function') merged = this.hooks.beforeUpdate(merged, patch, this) || merged;
       rows[i] = merged;

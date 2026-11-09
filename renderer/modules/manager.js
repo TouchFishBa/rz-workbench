@@ -54,17 +54,6 @@
           <div class="stat-card"><span class="lbl">自定义模块</span><b class="val">${mods.filter((m) => m.custom).length}</b><span class="sub">由对话 / 管理页生成</span></div>
           <div class="stat-card"><span class="lbl">统一错误码</span><b class="val">${errorCodes.length}</b><span class="sub">全部接口共用</span></div>
         </div>
-        <div class="panel" style="margin-bottom:var(--s5)">
-          <div class="panel-head"><h2>示例数据</h2><span class="hint">默认关闭，工作台保持空白，由你自己录入真实数据</span></div>
-          <div class="panel-body" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12.5px">
-            <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap">
-              <input type="checkbox" id="seedSwitch" ${reg.settings && reg.settings.seedSamples ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--accent)">
-              <b>新模块自动加载示例数据</b>
-            </label>
-            <span class="hint" style="margin:0;flex:1;min-width:220px">关闭时新建模块也是空的。想看效果可手动加载，之后用模块页的「清空示例」删除；你自己录入的数据不会被覆盖。</span>
-            <button class="btn btn-outline" id="seedAllBtn">${UI.icon('plus', 14)} 为所有模块加载示例</button>
-          </div>
-        </div>
         <div class="section-title"><h2>已注册模块</h2><span class="hint">停用后数据保留但不再出现在侧边栏；卸载仅对自定义模块开放</span></div>
         <div class="mgr-grid" id="mgrGrid">${mods.map(cardHtml).join('')}</div>
         <div class="panel" style="margin-top:var(--s5)">
@@ -83,28 +72,11 @@
         box.querySelector('#mgrCreate').addEventListener('click', createFlow);
       });
 
-      const seedSwitch = container.querySelector('#seedSwitch');
-      seedSwitch.addEventListener('change', async () => {
-        try {
-          await ctx.rpc('registry.seedSamples', { enabled: seedSwitch.checked });
-          UI.toast('设置已保存', seedSwitch.checked ? '新模块会自动加载示例数据' : '工作台保持空白，由你自己录入');
-          await reload(ctx);
-        } catch (err) { seedSwitch.checked = !seedSwitch.checked; UI.toast('保存失败', err.message, 'error'); }
-      });
-      container.querySelector('#seedAllBtn').addEventListener('click', async () => {
-        const yes = await UI.confirm('加载示例数据？', '会为每个模块追加几条带「示例」标记的记录，之后可随时清空；你自己录入的数据不会被覆盖。', { yes: '加载' });
-        if (!yes) return;
-        let n = 0;
-        for (const m of mods) {
-          if (m.external) continue;
-          try { const r = await ctx.rpc('module.seedSamples', { moduleId: m.metadata.id, force: true }); if (r && r.seeded) n += r.seeded; } catch { /* 单个失败不中断 */ }
-        }
-        UI.toast('已加载', `共追加 ${n} 条示例记录`);
-        await reload(ctx);
-      });
-
       async function createFlow() {
         const text = await new Promise((resolve) => {
+          // 与模型配置弹窗同理：关闭会触发 onClose，必须先定住结果
+          let done = false;
+          const finish = (v) => { if (done) return; done = true; resolve(v); };
           const m = UI.modal({
             eyebrow: '模块扩展', title: '用一句话创建新模块',
             subtitle: '助理会解析模块名、核心字段与数据类型，生成 schema 与统一接口骨架，注册后自动生成列表 + 表单 + 筛选界面。',
@@ -112,10 +84,10 @@
               <input class="input" id="mgrNewText" placeholder="例如：我想记录待办事项">
               <div class="hint">也可以直接列出字段：「新建一个读书记录模块，包含书名、作者、评分」。</div></div>`,
             footer: `<span></span><div class="foot-right"><button class="btn btn-outline" data-no>取消</button><button class="btn btn-primary" data-yes>解析并预览</button></div>`,
-            onClose: () => resolve(null),
+            onClose: () => finish(null),
           });
-          m.foot.querySelector('[data-no]').addEventListener('click', () => { UI.closeModal(); resolve(null); });
-          m.foot.querySelector('[data-yes]').addEventListener('click', () => { const v = m.body.querySelector('#mgrNewText').value.trim(); UI.closeModal(); resolve(v || null); });
+          m.foot.querySelector('[data-no]').addEventListener('click', () => { finish(null); UI.closeModal(); });
+          m.foot.querySelector('[data-yes]').addEventListener('click', () => { finish(m.body.querySelector('#mgrNewText').value.trim() || null); UI.closeModal(); });
           setTimeout(() => m.body.querySelector('#mgrNewText').focus(), 30);
         });
         if (!text) return;
@@ -157,14 +129,27 @@
         });
         const box = mdl.body.querySelector('#edFields');
         function paint() {
-          box.innerHTML = fields.map((f, i) => `<div class="schema-row" data-i="${i}">
-            <input class="input" data-k="label" value="${UI.esc(f.label)}" placeholder="字段名">
-            <input class="input" data-k="key" value="${UI.esc(f.key)}" placeholder="key">
-            <select class="select" data-k="type">${TYPES.map((t) => `<option value="${t}" ${t === f.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
-            <button class="mini-btn danger" data-rm="${i}" title="删除">${UI.icon('trash')}</button>
-          </div>`).join('');
+          box.innerHTML = fields.map((f, i) => {
+            const opts = (f.options || []).map((o) => U.str(typeof o === 'string' ? o : (o.value !== undefined ? o.value : o))).join('、');
+            return `<div class="schema-row" data-i="${i}">
+              <input class="input" data-k="label" value="${UI.esc(f.label)}" placeholder="字段名">
+              <input class="input" data-k="key" value="${UI.esc(f.key)}" placeholder="key">
+              <select class="select" data-k="type">${TYPES.map((t) => `<option value="${t}" ${t === f.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+              <button class="mini-btn danger" data-rm="${i}" title="删除">${UI.icon('trash')}</button>
+              ${f.type === 'enum' ? `<div class="schema-opts"><label>枚举选项（逗号分隔，可直接加「已过期」）</label><input class="input" data-k="options" value="${UI.esc(opts)}" placeholder="待办,进行中,已完成,已过期"></div>` : ''}
+            </div>`;
+          }).join('');
           box.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { fields.splice(Number(b.dataset.rm), 1); paint(); }));
-          box.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('change', () => { fields[Number(el.closest('.schema-row').dataset.i)][el.dataset.k] = el.value; }));
+          box.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('change', () => {
+            const i = Number(el.closest('.schema-row').dataset.i);
+            const k = el.dataset.k;
+            if (k === 'options') {
+              fields[i].options = U.splitTags(el.value).map((v) => ({ value: v, label: v }));
+              return;
+            }
+            fields[i][k] = el.value;
+            if (k === 'type') paint();   // 切成 / 切出 enum 时重绘选项输入框
+          }));
         }
         paint();
         mdl.body.querySelector('#edAdd').addEventListener('click', () => { fields.push({ key: 'field' + (fields.length + 1), label: '新字段', type: 'text', required: false, options: [] }); paint(); });

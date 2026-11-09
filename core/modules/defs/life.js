@@ -70,13 +70,20 @@
         };
       },
     },
-    sample: (now) => ([
-      { title: '晨跑 5 公里', occurredAt: now - 3 * 3600000, location: '滨江公园', participants: ['自己'], description: '配速 5\'40"，天气很舒服，跑完拉伸了十分钟。', tags: ['运动', '健康'] },
-      { title: '拜访张阿姨', occurredAt: now - 86400000 - 6 * 3600000, location: '城西小区', participants: ['我', '张阿姨'], description: '带了点水果，聊了聊近况和老房子装修的事。', tags: ['人情', '拜访'] },
-      { title: '感冒去社区医院', occurredAt: now - 3 * 86400000, location: '社区医院', participants: ['自己'], description: '低烧 37.8℃，开了感冒药，医生建议多喝水休息两天。', tags: ['健康', '生病'] },
-      { title: '通关《塞尔达：王国之泪》', occurredAt: now - 6 * 86400000, location: '家里', participants: ['自己'], description: '主线通关，约 62 小时，结局很值得。', tags: ['游戏', '成就'] },
-      { title: '重看《星际穿越》', occurredAt: now - 9 * 86400000, location: '家里', participants: ['我', '小雨'], description: '第四次看了，依然是那段 docking 最震撼。', tags: ['影视', '观影'] },
-    ]),
+    sample: (now) => {
+      // 「今天」这条示例必须真的落在今天：now-3h 在 0~3 点会算到昨天，
+      // 导致「今天做了什么」查不到、依赖示例数据的回归测试在凌晨必挂。
+      const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
+      const elapsed = now - dayStart.getTime();
+      const todayAgo = Math.min(3 * 3600000, Math.max(60000, Math.floor(elapsed / 2)));
+      return [
+        { title: '晨跑 5 公里', occurredAt: now - todayAgo, location: '滨江公园', participants: ['自己'], description: '配速 5\'40"，天气很舒服，跑完拉伸了十分钟。', tags: ['运动', '健康'] },
+        { title: '拜访张阿姨', occurredAt: now - 86400000 - 6 * 3600000, location: '城西小区', participants: ['我', '张阿姨'], description: '带了点水果，聊了聊近况和老房子装修的事。', tags: ['人情', '拜访'] },
+        { title: '感冒去社区医院', occurredAt: now - 3 * 86400000, location: '社区医院', participants: ['自己'], description: '低烧 37.8℃，开了感冒药，医生建议多喝水休息两天。', tags: ['健康', '生病'] },
+        { title: '通关《塞尔达：王国之泪》', occurredAt: now - 6 * 86400000, location: '家里', participants: ['自己'], description: '主线通关，约 62 小时，结局很值得。', tags: ['游戏', '成就'] },
+        { title: '重看《星际穿越》', occurredAt: now - 9 * 86400000, location: '家里', participants: ['我', '小雨'], description: '第四次看了，依然是那段 docking 最震撼。', tags: ['影视', '观影'] },
+      ];
+    },
     intents: {
       what: ['做了什么', '干了什么', '发生了什么', '干嘛了', '有啥事'],
       where: ['去了哪里', '去过哪', '在哪儿', '到过哪'],

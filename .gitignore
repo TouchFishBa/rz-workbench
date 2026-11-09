@@ -4,6 +4,8 @@ build/win-*.png
 # 本机数据（项目登记 + 可插拔模块数据）不进版本库，但保留 data/ 目录占位
 data/*
 !data/.gitkeep
+# 用户在设置里自选的数据目录指针（含本机路径，不进版本库）
+workbench.path.json
 *.log
 .DS_Store
 Thumbs.db

@@ -10,7 +10,14 @@
     return;
   }
   const E = NS.Errors, S = NS.Schema;
-  const kernel = NS.createKernel({ adapter: new NS.Storage.LocalStorageAdapter('wb_ws_') });
+  const kernel = NS.createKernel({
+    adapter: new NS.Storage.LocalStorageAdapter('wb_ws_'),
+    onReminder: (type, payload) => {
+      if (window.DemoBackend && typeof window.DemoBackend.emit === 'function') window.DemoBackend.emit(type, payload);
+    },
+  });
+  // Demo 模式同样具备到点提醒（用页面内弹窗代替系统通知）
+  kernel.reminders.start();
 
   // 原有项目能力在演示模式下作为只读外部数据源接入
   const def = (NS.ModuleDefs || []).find((d) => d.metadata.id === 'projects');

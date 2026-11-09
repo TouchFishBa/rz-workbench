@@ -3,6 +3,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const I = window.ICONS;
+  const LOG = window.WBLogLevel; // 按内容判定级别，不再把 stderr 一律当错误
+  const IS_EMBEDDED = new URLSearchParams(location.search).has('embed');
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const state = {
@@ -82,6 +84,8 @@
   }
 
   function renderCategories() {
+    const nav = $('#categoryNav');
+    const top = nav.scrollTop;
     const list = [
       { id: 'all', name: '全部项目', count: projects().length, tone: 'accent' },
       ...cats().map((c) => ({ id: c.id, name: c.name, count: projects().filter((p) => p.categoryId === c.id).length, tone: c.tone })),
@@ -98,6 +102,7 @@
             <button class="danger" data-action="cat-delete" data-cat-id="${esc(c.id)}" title="删除分类" aria-label="删除分类">${I.trash}</button>
           </span>` : ''}
       </div>`).join('');
+    nav.scrollTop = top;
   }
 
   function renderStats() {
@@ -168,6 +173,87 @@
     }).join('');
   }
 
+  /** 重建卡片但保住滚动位置与焦点（仅在卡片集合真的变化时调用） */
+  function rebuildProjectsSeamlessly() {
+    const list = $('#projectList');
+    const top = list.scrollTop;
+    const active = document.activeElement;
+    const holder = active && active.closest ? active.closest('[data-id]') : null;
+    const id = holder && holder.dataset.id;
+    const action = active && active.dataset ? active.dataset.action : null;
+    renderProjects();
+    list.scrollTop = top;
+    if (id && action) {
+      const safe = window.CSS && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
+      const btn = list.querySelector(`[data-id="${safe}"] [data-action="${action}"]`);
+      if (btn && btn.focus) btn.focus({ preventScroll: true });
+    }
+  }
+
+  /** 状态变化只改卡片里的文字/徽标/按钮，不替换 DOM，用户看不到重绘 */
+  function patchProjectCards() {
+    for (const row of $$('#projectList .project-row')) {
+      const p = projectById(row.dataset.id);
+      if (!p) { rebuildProjectsSeamlessly(); return; }
+      const isOn = p.status === 'running' || p.status === 'starting';
+      row.dataset.status = p.status;
+      row.classList.toggle('is-selected', state.selectedId === p.id);
+      const badge = row.querySelector('.status-badge');
+      if (badge) { badge.dataset.status = p.status; badge.innerHTML = `<span class="s-dot"></span>${esc(statusLabel(p.status))}`; }
+      const btn = row.querySelector('.row-btn[data-action]');
+      if (btn) {
+        const want = isOn ? 'stop' : 'start';
+        if (btn.dataset.action !== want) {
+          btn.dataset.action = want;
+          btn.className = `row-btn ${isOn ? 'stop' : 'run'}`;
+          btn.title = isOn ? '停止进程' : '启动项目';
+          btn.innerHTML = (isOn ? I.stop : I.play) + (isOn ? '停止' : '启动');
+        }
+      }
+      const name = row.querySelector('.prj-name');
+      if (name) { name.textContent = p.name; name.title = p.name; }
+      const desc = row.querySelector('.card-desc');
+      if (desc) { desc.textContent = p.description || '暂无描述'; desc.title = p.description || ''; }
+      const cmd = row.querySelector('.prj-command');
+      if (cmd) { cmd.textContent = p.command || '未配置命令'; cmd.title = p.command || ''; }
+      const path = row.querySelector('.prj-path');
+      if (path) { path.textContent = p.path || ''; path.title = p.path || ''; }
+      const tag = row.querySelector('.cat-tag');
+      if (tag) { const c = catOf(p.categoryId); tag.textContent = c ? c.name : '未分类'; tag.dataset.tone = c ? c.tone : 'slate'; }
+      const last = row.querySelector('.last-start');
+      if (last) last.innerHTML = p.lastStartedAt
+        ? `${esc(relTime(p.lastStartedAt))}<small>${esc(fmtDate(p.lastStartedAt))}</small>`
+        : '<span style="color:var(--text-3)">从未启动</span>';
+    }
+  }
+
+  /**
+   * 后端 change 事件：只做增量更新。旧实现直接 render() 重铺全部 innerHTML，
+   * 会让项目列表闪烁、滚动归零、按钮失焦——看起来就像整页刷新。
+   */
+  function applySnapshot(snap) {
+    const prev = state.snapshot;
+    state.snapshot = snap;
+    if (!prev) { render(); return; }
+
+    const sig = (s) => (s.categories || []).map((c) => `${c.id}:${c.name}:${c.tone}`).join('|');
+    if (sig(prev) !== sig(snap)) renderCategories();
+    renderChrome();
+    renderStats();
+    renderConsoleHead();
+
+    const visible = getVisibleProjects();
+    const ids = $$('#projectList .project-row').map((r) => r.dataset.id);
+    const hint = `${visible.length} 个项目 · 点击卡片查看实时日志`;
+    const headHint = $('#listHead .hint');
+    if (headHint) headHint.textContent = hint;
+    if (!visible.length || ids.length !== visible.length || visible.some((p, i) => p.id !== ids[i])) {
+      rebuildProjectsSeamlessly();
+      return;
+    }
+    patchProjectCards();
+  }
+
   function renderConsoleHead() {
     const p = selected();
     $('#consoleTarget').textContent = p ? p.name : '未选择项目';
@@ -181,10 +267,14 @@
   }
 
   // ---------------- logs ----------------
+  // 页签按「内容级别」筛选：输出 = 正常行，异常 = 错误 / 警告。
+  // 很多程序把 INFO 写到 stderr，按流筛选会把正常日志全塞进「错误」页签。
   function matchesFilter(line) {
-    if (state.logStream === 'stdout' && line.stream === 'stderr') return false;
-    if (state.logStream === 'stderr' && line.stream === 'stdout') return false;
-    if (state.logQuery && !line.text.toLowerCase().includes(state.logQuery.toLowerCase())) return false;
+    const lv = line.level || LOG.levelOf(line);
+    const problem = lv === 'error' || lv === 'warn';
+    if ((state.logStream === 'normal' || state.logStream === 'stdout') && problem) return false;
+    if ((state.logStream === 'problem' || state.logStream === 'stderr') && !problem) return false;
+    if (state.logQuery && !String(line.text || '').toLowerCase().includes(state.logQuery.toLowerCase())) return false;
     return true;
   }
 
@@ -203,12 +293,15 @@
   }
 
   function buildLogLine(line) {
+    const lv = line.level || LOG.levelOf(line);
     const el = document.createElement('div');
-    el.className = 'log-line'; el.dataset.stream = line.stream;
+    el.className = 'log-line'; el.dataset.stream = line.stream; el.dataset.level = lv;
     const no = document.createElement('span'); no.className = 'log-no'; no.textContent = String(line.id).padStart(4, '0');
     const time = document.createElement('span'); time.className = 'log-time'; time.textContent = fmtTime(line.ts);
     const tag = document.createElement('span'); tag.className = 'log-tag';
-    tag.textContent = line.stream === 'stderr' ? 'ERR' : line.stream === 'system' ? 'SYS' : 'OUT';
+    tag.textContent = LOG.TAGS[lv] || 'OUT';
+    tag.title = line.stream === 'stderr' ? '来自标准错误流（stderr），内容未检出错误'
+      : line.stream === 'system' ? '工作台系统消息' : '标准输出（stdout）';
     const text = document.createElement('span'); text.className = 'log-text';
     highlight(text, line.text, state.logQuery);
     el.append(no, time, tag, text);
@@ -219,8 +312,9 @@
 
   function updateLogMeta() {
     const visible = state.logs.filter(matchesFilter).length;
+    const problems = state.logs.filter((l) => l.level === 'error' || l.level === 'warn').length;
     const p = selected();
-    $('#logMeta').textContent = `${visible} / ${state.logs.length} 行${state.paused ? ' · 已暂停刷新' : ''}`;
+    $('#logMeta').textContent = `${visible} / ${state.logs.length} 行${problems ? ` · ${problems} 条异常` : ''}${state.paused ? ' · 已暂停刷新' : ''}`;
     $('#logHint').textContent = state.paused && state.pending.length
       ? `${state.pending.length} 条新日志待显示`
       : (p && p.status === 'failed' ? `进程异常退出，code=${p.lastExitCode == null ? '—' : p.lastExitCode}` : '');
@@ -228,6 +322,9 @@
 
   function renderLogs() {
     const body = $('#logBody');
+    // 关闭「自动滚动」时用户正在翻看历史，重绘不能把控制台拽回顶部
+    const keepTop = state.autoScroll ? null : body.scrollTop;
+    LOG.decorate(state.logs); // 带上下文（Python traceback 缩进续行）回填级别
     body.innerHTML = '';
     const list = state.logs.filter(matchesFilter);
     if (!list.length) {
@@ -236,12 +333,19 @@
       const frag = document.createDocumentFragment();
       list.forEach((l) => frag.appendChild(buildLogLine(l)));
       body.appendChild(frag);
-      if (state.autoScroll) scrollToEnd();
+      if (keepTop !== null) {
+        // 控制台默认平滑滚动，重绘时恢复位置必须瞬时，否则会出现一段可见的「跳回」动画
+        body.style.scrollBehavior = 'auto';
+        body.scrollTop = keepTop;
+        body.style.scrollBehavior = '';
+      } else scrollToEnd();
     }
     updateLogMeta();
   }
 
   function appendLog(line) {
+    const prev = state.logs.length ? state.logs[state.logs.length - 1].level : null;
+    line.level = LOG.levelOf(line, prev);
     state.logs.push(line);
     if (state.logs.length > 2500) state.logs.shift();
     if (state.paused) { state.pending.push(line); updateLogMeta(); return; }
@@ -269,13 +373,22 @@
     renderConsoleHead();
   }
 
+  /** 无感刷新：只重取数据快照并就地打补丁，绝不重建 iframe / 不重置滚动 */
+  async function refreshSnapshotSilently() {
+    try {
+      const snap = await WB.invoke('snapshot');
+      if (snap) applySnapshot(snap);
+    } catch { /* 瞬时失败忽略，下一次事件会重试 */ }
+  }
+
   function onBackendEvent({ type, payload }) {
-    if (type === 'change') { state.snapshot = payload; render(); }
+    if (type === 'change') { applySnapshot(payload); }
     else if (type === 'log') { if (payload.projectId === state.selectedId) appendLog(payload); }
     else if (type === 'logs-cleared') {
       if (payload.projectId === state.selectedId) { state.logs = []; state.pending = []; renderLogs(); }
     } else if (type === 'state') {
-      renderConsoleHead();
+      // 状态变化（启动中 / 运行中 / 已停止）必须刷新数据，但只更新视图内容
+      refreshSnapshotSilently().then(renderConsoleHead);
       if (payload.status === 'failed') toast('进程异常退出', `项目启动失败：${payload.error || '非零退出码'}`, 'error');
       else if (payload.status === 'stopped' && payload.exitCode === 0) { /* 正常停止，不打扰 */ }
     }
@@ -709,7 +822,7 @@
     state.selectedId = id; state.pending = [];
     try { state.logs = (await WB.invoke('logs.get', id)) || []; }
     catch { state.logs = []; }
-    renderProjects(); renderConsoleHead(); renderLogs();
+    rebuildProjectsSeamlessly(); renderConsoleHead(); renderLogs();
   }
 
   async function actStart(id) {
@@ -858,7 +971,17 @@
       state.theme = saved || snap.settings?.theme || 'light';
     } catch { state.theme = 'light'; }
     applyTheme();
-    WB.on(onBackendEvent);
+    if (IS_EMBEDDED) {
+      // 桌面版 IPC 只到主框架，iframe 自己收不到事件；统一由外层 Shell 转发。
+      // 内嵌页不再自行订阅，避免同一事件被处理两次（日志重复）。
+      window.addEventListener('message', (e) => {
+        if (e.source !== window.parent) return;
+        const evt = e && e.data;
+        if (evt && evt.__wbEvent) onBackendEvent(evt.__wbEvent);
+      });
+    } else {
+      WB.on(onBackendEvent);
+    }
     try { state.snapshot = await WB.invoke('snapshot'); } catch (err) { report(err, '无法加载工作台数据'); }
     render(); bind(); renderLogs();
     const first = projects().find((p) => p.status === 'running') || projects()[0];

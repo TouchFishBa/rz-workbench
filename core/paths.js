@@ -21,11 +21,52 @@ function projectRoot() {
   return path.resolve(__dirname, '..');
 }
 
-/** 数据根目录（不是项目根，单独留出覆盖入口） */
+/**
+ * 用户可在设置里自选数据目录：路径写在项目根的 workbench.path.json（只存指针，不是业务数据）。
+ * 优先级：环境变量 WORKBENCH_DATA_DIR > 用户选择 > 项目根 data/。
+ */
+function configFile() { return path.join(projectRoot(), 'workbench.path.json'); }
+function configuredDataDir() {
+  try {
+    const j = JSON.parse(fs.readFileSync(configFile(), 'utf8'));
+    return j && typeof j.dataDir === 'string' && j.dataDir.trim() ? path.resolve(j.dataDir.trim()) : null;
+  } catch { return null; }
+}
 function defaultDataDir() {
   return process.env.WORKBENCH_DATA_DIR
     ? path.resolve(process.env.WORKBENCH_DATA_DIR)
-    : path.join(projectRoot(), 'data');
+    : (configuredDataDir() || path.join(projectRoot(), 'data'));
+}
+/** 校验目录可写并记录选择；不移动、不删除任何已有数据 */
+function setDataDir(dir) {
+  const target = path.resolve(String(dir || '').trim());
+  if (!path.isAbsolute(target)) throw new Error('请填写绝对路径，例如 D:\\MyDeskData');
+  fs.mkdirSync(target, { recursive: true });
+  const probe = path.join(target, '.wb-write-test');
+  fs.writeFileSync(probe, 'ok');
+  fs.unlinkSync(probe);
+  fs.writeFileSync(configFile(), JSON.stringify({ dataDir: target }, null, 2), 'utf8');
+  return target;
+}
+/** 把当前数据复制到新目录：只补目标缺失的文件，绝不覆盖或删除 */
+function copyDataDir(fromDir, toDir) {
+  const from = path.resolve(fromDir), to = path.resolve(toDir);
+  if (from === to) return 0;
+  let count = 0;
+  fs.mkdirSync(to, { recursive: true });
+  const copyIfMissing = (a, b) => {
+    if (!fs.existsSync(a) || fs.existsSync(b)) return;
+    fs.copyFileSync(a, b); count += 1;
+  };
+  copyIfMissing(path.join(from, 'workbench.json'), path.join(to, 'workbench.json'));
+  const fm = path.join(from, 'modules'), tm = path.join(to, 'modules');
+  if (fs.existsSync(fm)) {
+    fs.mkdirSync(tm, { recursive: true });
+    for (const name of fs.readdirSync(fm).filter((n) => n.endsWith('.json'))) {
+      copyIfMissing(path.join(fm, name), path.join(tm, name));
+    }
+  }
+  return count;
 }
 function defaultModulesDir() { return path.join(defaultDataDir(), 'modules'); }
 function defaultDataFile() { return path.join(defaultDataDir(), 'workbench.json'); }
@@ -92,5 +133,6 @@ function resolveDataFile(extra = []) {
 
 module.exports = {
   projectRoot, defaultDataDir, defaultModulesDir, defaultDataFile,
+  configFile, configuredDataDir, setDataDir, copyDataDir,
   legacyCandidates, legacyModuleDirs, migrateModuleData, resolveDataFile,
 };

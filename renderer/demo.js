@@ -329,6 +329,7 @@
   window.DemoBackend = {
     invoke,
     snapshot: getSnapshot,
+    emit,                       // 供 demo-kernel 转发到点提醒等内核事件
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     init() { seedHistory(); for (const id of ['p1', 'p2']) { const p = find(id); if (p) startTimer(id, p); } },
   };

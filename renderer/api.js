@@ -117,7 +117,7 @@
         window.workbench.on(emit);
       } else if (mode === 'web') {
         const es = new EventSource('/api/events');
-        for (const type of ['change', 'log', 'state', 'logs-cleared']) {
+        for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder']) {
           es.addEventListener(type, (e) => {
             try { emit({ type, payload: JSON.parse(e.data) }); } catch { /* ignore */ }
           });

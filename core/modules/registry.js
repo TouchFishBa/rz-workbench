@@ -175,6 +175,39 @@
       });
     }
 
+    /**
+     * 运行时扩展枚举选项：模型/用户写入一个尚不存在的状态值（如「已过期」）时，
+     * 不再整条写入失败，而是把新值补进字段定义，下拉框与看板随后自动出现该列。
+     * 自定义模块会持久化到 customDef；内置模块只在本次会话内生效。
+     */
+    extendEnumOptions(id, additions) {
+      return E.attempt(() => {
+        const mod = this.get(id);
+        if (!mod) E.raise('MODULE_NOT_FOUND');
+        const rec = this.manifest.modules[id];
+        let added = 0;
+        for (const a of (Array.isArray(additions) ? additions : [])) {
+          const field = mod.schema.fields.find((f) => f.key === a.key);
+          if (!field || field.type !== 'enum') continue;
+          const val = U.str(a.value);
+          if (!val || field.options.some((o) => U.str(o.value !== undefined ? o.value : o) === val)) continue;
+          field.options.push({ value: val, label: val });
+          if (rec && rec.custom && rec.customDef && rec.customDef.schema) {
+            const cf = (rec.customDef.schema.fields || []).find((f) => f.key === a.key);
+            if (cf) {
+              cf.options = Array.isArray(cf.options) ? cf.options : [];
+              if (!cf.options.some((o) => U.str(o.value !== undefined ? o.value : o) === val)) cf.options.push({ value: val, label: val });
+            }
+          }
+          added += 1;
+        }
+        if (!added) return E.ok({ added: 0, id });
+        this._save();
+        this._changed('schema-extended', id);
+        return E.ok({ added, id });
+      });
+    }
+
     /** 全局开关：新模块是否自动注入示例数据（默认关闭） */
     setSeedSamples(enabled) {
       this.manifest.settings.seedSamples = !!enabled;

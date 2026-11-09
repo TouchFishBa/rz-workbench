@@ -37,6 +37,7 @@
   --console-faint:  oklch(48% 0.012 255);
   --console-line:   oklch(29% 0.012 255);
   --console-err:    oklch(72% 0.145 22);
+  --console-warn:   oklch(81% 0.115 80);
   --console-sys:    oklch(74% 0.075 235);
   --console-ok:     oklch(76% 0.115 155);
 
@@ -499,10 +500,14 @@ body.console-collapsed .collapse-btn { transform: rotate(180deg); }
 .log-no { text-align: right; }
 .log-tag { font-size: 10px; font-weight: 700; letter-spacing: .06em; color: var(--console-faint); padding-top: 1px; }
 .log-text { color: var(--console-ink); white-space: pre-wrap; word-break: break-word; }
-.log-line[data-stream="stderr"] .log-tag { color: var(--console-err); }
-.log-line[data-stream="stderr"] .log-text { color: oklch(84% 0.075 22); }
+/* 级别按内容判定：stderr 里的普通 INFO 日志保持常规颜色，只有真报错才标红 */
 .log-line[data-stream="system"] .log-tag { color: var(--console-sys); }
 .log-line[data-stream="system"] .log-text { color: var(--console-sys); font-style: italic; }
+.log-line[data-level="warn"] .log-tag { color: var(--console-warn); }
+.log-line[data-level="warn"] .log-text { color: var(--console-warn); }
+.log-line[data-level="error"] { background: oklch(24% 0.022 22 / .32); }
+.log-line[data-level="error"] .log-tag { color: var(--console-err); }
+.log-line[data-level="error"] .log-text { color: oklch(84% 0.075 22); }
 .log-line mark { background: oklch(72% 0.16 85); color: oklch(20% 0.02 80); border-radius: 2px; }
 .log-empty { display: grid; place-items: center; height: 100%; color: var(--console-faint); font-size: 12px; text-align: center; padding: var(--s4); }
 

@@ -198,7 +198,7 @@ async function run() {
   vm.createContext(sandbox);
   const order = ['errors', 'util', 'schema', 'storage', 'base',
     'defs/navigation', 'defs/ledger', 'defs/life', 'defs/agent', 'defs/projects',
-    'registry', 'datalayer', 'intent', 'modulegen', 'llm', 'agent', 'rpc', 'index'];
+    'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder', 'llm', 'agent', 'rpc', 'index'];
   for (const f of order) {
     const p = path.join(__dirname, '..', 'core', 'modules', f + '.js');
     vm.runInContext(fs.readFileSync(p, 'utf8'), sandbox, { filename: p });
@@ -263,6 +263,603 @@ async function run() {
   assert.equal(sw.data.seedSamples, true, '开关可打开');
   assert.equal(k9.registry.describeAll().settings.seedSamples, true, '设置随注册表返回');
   ok('示例数据：默认关闭 · 清空后重启不复活 · 手动可加载/清空 · 开关可切换');
+
+  // ---- 13. 模型即大脑：工具层 / 协议适配 / 多轮 AgentLoop ----
+  const k13 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
+  const Tools = WBCore.Tools;
+  const toolCtx = { registry: k13.registry, datalayer: k13.datalayer, generator: k13.generator };
+  const toolDefs = Tools.definitions(k13.registry);
+  assert.equal(toolDefs.length, 7, '7 个标准工具（含修改模块状态枚举）');
+  assert.deepEqual(toolDefs.map((d) => d.name),
+    ['list_modules', 'get_schema', 'query_module', 'search_workbench', 'propose_write', 'propose_module', 'propose_module_schema']);
+  assert.ok(toolDefs.find((d) => d.name === 'query_module').parameters.properties.module_id.enum.includes('navigation'));
+  const newMod13 = k13.generator.generate('新建一个读书记录模块');
+  const defsAfter = Tools.definitions(k13.registry);
+  assert.ok(defsAfter.find((d) => d.name === 'query_module').parameters.properties.module_id.enum.includes(newMod13.data.definition.metadata.id),
+    '新增模块自动进入模型可调用范围');
+
+  const rList = Tools.execute('list_modules', {}, toolCtx);
+  assert.ok(rList.success && rList.data.total >= 6, 'list_modules');
+  const rSchema = Tools.execute('get_schema', { module_id: 'ledger' }, toolCtx);
+  assert.ok(rSchema.success && rSchema.data.schema.fields.length === 5, 'get_schema');
+  const rQuery = Tools.execute('query_module', { module_id: 'navigation', params: { search: 'MDN' } }, toolCtx);
+  assert.ok(rQuery.success && rQuery.data.total === 1, 'query_module 只读查询');
+  const rSearch = Tools.execute('search_workbench', { query: 'MDN' }, toolCtx);
+  assert.ok(rSearch.success && rSearch.data.total >= 1, 'search_workbench');
+  const rWrite = Tools.execute('propose_write', { module_id: 'navigation', payload: { name: 'X', url: 'https://x.com', description: 'y', tags: [] } }, toolCtx);
+  assert.ok(rWrite.success && rWrite.data.__proposal === 'write', '写工具只产出提案');
+  k13.registry.setPermissions('navigation', { agentWrite: false });
+  assert.equal(Tools.execute('propose_write', { module_id: 'navigation', payload: {} }, toolCtx).error.code, 'AGENT_WRITE_RESTRICTED', '工具遵守模块权限');
+  k13.registry.setPermissions('navigation', { agentWrite: true });
+
+  const oa = new WBCore.LLM.LLMClient({ provider: 'openai', apiKey: 'k', model: 'm' });
+  assert.equal(oa.encodeTools(toolDefs)[0].type, 'function', 'OpenAI 工具编码');
+  const oaMsg = oa.encodeMessages([
+    { role: 'user', content: '查一下' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'list_modules', arguments: {} }] },
+    { role: 'tool', callId: 'c1', name: 'list_modules', content: '{}' },
+  ], 'sys');
+  assert.equal(oaMsg[0].role, 'system');
+  assert.equal(oaMsg[2].tool_calls[0].function.name, 'list_modules');
+  assert.equal(oaMsg[3].tool_call_id, 'c1');
+  assert.equal(oa.decode({ choices: [{ message: { content: 'ok', tool_calls: [{ id: 'c2', function: { name: 'query_module', arguments: '{"module_id":"life"}' } }] } }] }).toolCalls[0].arguments.module_id, 'life');
+
+  const cl = new WBCore.LLM.LLMClient({ provider: 'claude', apiKey: 'k', model: 'm' });
+  assert.ok(cl.encodeTools(toolDefs)[0].input_schema, 'Claude 工具编码');
+  const clMsg = cl.encodeMessages([
+    { role: 'user', content: '查一下' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'list_modules', arguments: {} }] },
+    { role: 'tool', callId: 'c1', name: 'list_modules', content: '{}' },
+  ], 'sys');
+  assert.equal(clMsg[1].content[0].type, 'tool_use');
+  assert.equal(clMsg[2].content[0].type, 'tool_result');
+  assert.equal(cl.decode({ content: [{ type: 'text', text: 'ok' }, { type: 'tool_use', id: 'c3', name: 'get_schema', input: { module_id: 'life' } }] }).toolCalls[0].name, 'get_schema');
+
+  const ol = new WBCore.LLM.LLMClient({ provider: 'ollama', serviceUrl: 'http://127.0.0.1:11434', model: 'qwen2.5' });
+  assert.ok(ol.isConfigured(), '本地模型无需 apiKey');
+  assert.equal(ol.decode({ message: { content: '', tool_calls: [{ function: { name: 'query_module', arguments: { module_id: 'life' } } }] } }).toolCalls[0].name, 'query_module');
+  assert.equal(ol.decode({ message: { content: '{"tool":"query_module","arguments":{"module_id":"life"}}' } }).toolCalls[0].name, 'query_module', '无原生工具模型的 JSON 兜底');
+
+  const MockBrain = class {
+    constructor(plan) { this.plan = plan; this.n = 0; this.config = { maxToolRounds: 6 }; }
+    isConfigured() { return true; }
+    describe() { return { provider: 'openai', providerLabel: 'Mock', configured: true, model: 'mock-1', toolCalling: true, maxToolRounds: 6 }; }
+    async chat() { const v = this.plan[Math.min(this.n, this.plan.length - 1)]; this.n++; return v; }
+  };
+  k13.agent.llm = new MockBrain([
+    { ok: true, text: '', toolCalls: [{ id: 'c1', name: 'list_modules', arguments: {} }] },
+    { ok: true, text: '', toolCalls: [{ id: 'c2', name: 'query_module', arguments: { module_id: 'navigation', params: { search: 'MDN' } } }] },
+    { ok: true, text: '查到了，MDN 是查前端文档的。', toolCalls: [] },
+  ]);
+  const rModel = await k13.agent.chat({ message: 'MDN 是做什么的？' });
+  assert.equal(rModel.mode, 'model', '模型驱动');
+  assert.equal(rModel.rounds, 3, '多轮工具循环');
+  assert.deepEqual(rModel.toolTrace.map((t) => t.name), ['list_modules', 'query_module'], '工具轨迹');
+  assert.ok(rModel.reply.includes('MDN') && rModel.citations.length >= 1, '模型自己组织回复');
+
+  k13.agent.llm = new MockBrain([
+    { ok: true, text: '', toolCalls: [{ id: 'c3', name: 'propose_write', arguments: { module_id: 'navigation', payload: { name: 'OpenAI', url: 'https://openai.com', description: '官网', tags: [] }, reason: '用户要收录' } }] },
+  ]);
+  const rWriteChat = await k13.agent.chat({ message: '把 OpenAI 官网收入导航' });
+  assert.ok(rWriteChat.needsConfirm && rWriteChat.preview.changes.length > 0, '写提案中断循环等待确认');
+  const before13 = k13.registry.invoke('navigation', 'query', {}, { actor: 'user' }).data.total;
+  const cf13 = await k13.agent.confirm({ token: rWriteChat.preview.token });
+  assert.ok(cf13.ok);
+  assert.equal(k13.registry.invoke('navigation', 'query', {}, { actor: 'user' }).data.total, before13 + 1, '确认后才落库');
+
+  k13.agent.llm = new MockBrain([{ ok: false, code: 'LLM_ERROR', error: '连接超时' }]);
+  const rFallback = await k13.agent.chat({ message: '今天做了什么' });
+  assert.equal(rFallback.mode, 'offline', '模型失败如实降级');
+  assert.ok(rFallback.fallback && rFallback.notice, '降级有明确提示，不伪装成 AI');
+
+  const brainRpc = await WBCore.RPC.handle(k13, 'agent.brain', {});
+  assert.ok(brainRpc.success && brainRpc.data.toolCount === 7, 'agent.brain');
+  const toolsRpc = await WBCore.RPC.handle(k13, 'agent.tools', {});
+  assert.ok(toolsRpc.success && toolsRpc.data.tools.length === 7, 'agent.tools');
+  ok('模型即大脑：工具层 / 三协议适配 / 多轮 AgentLoop / 写提案确认 / 失败降级');
+
+  // ---- 14. 运行指标与模型预设（输入框工具栏的数据来源）----
+  const k14 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
+  const uOA = WBCore.LLM.modelUsage('openai', { usage: { prompt_tokens: 100, completion_tokens: 40 } });
+  assert.deepEqual([uOA.promptTokens, uOA.completionTokens, uOA.totalTokens], [100, 40, 140], 'OpenAI usage 归一化');
+  const uCL = WBCore.LLM.modelUsage('claude', { usage: { input_tokens: 80, output_tokens: 25 } });
+  assert.deepEqual([uCL.promptTokens, uCL.completionTokens], [80, 25], 'Claude usage 归一化');
+  const uOL = WBCore.LLM.modelUsage('ollama', { prompt_eval_count: 120, eval_count: 60, eval_duration: 2e9 });
+  assert.equal(uOL.generationMs, 2000, 'Ollama eval_duration 纳秒转毫秒');
+
+  // 配置列表只由显式操作维护：setConfig 仅改当前大脑，不自动登记预设
+  k14.agent.setConfig({ provider: 'openai', apiKey: 'sk-test', model: 'gpt-4o-mini' });
+  assert.equal(k14.agent.profiles().list.length, 0, 'setConfig 不隐式新增配置');
+  const s14a = k14.agent.saveProfile('Ollama 本地', { provider: 'ollama', serviceUrl: 'http://127.0.0.1:11434', model: 'qwen2.5' });
+  const s14b = k14.agent.saveProfile('OpenAI 云', { provider: 'openai', apiKey: 'sk-test', model: 'gpt-4o-mini' });
+  const id14a = s14a.list[s14a.list.length - 1].id, id14b = s14b.list[s14b.list.length - 1].id;
+  const pr14 = k14.agent.profiles();
+  assert.equal(pr14.list.length, 2, '显式保存两份配置');
+  assert.equal(pr14.active, id14b, '当前激活最新保存的一份');
+  assert.equal(k14.agent.switchProfile(id14a).describe.model, 'qwen2.5', '一键切换到本地模型');
+  assert.equal(k14.agent.switchProfile('__offline__').describe.provider, 'offline', '一键切回离线');
+  assert.throws(() => k14.agent.switchProfile('nope'), /未找到/, '未知预设被拒绝');
+  const prRpc = await WBCore.RPC.handle(k14, 'agent.profiles', {});
+  assert.ok(prRpc.success && prRpc.data.list.length === 2, 'agent.profiles RPC');
+  const selRpc = await WBCore.RPC.handle(k14, 'agent.profile.select', { id: id14a });
+  assert.ok(selRpc.success && selRpc.data.describe.model === 'qwen2.5', 'agent.profile.select RPC');
+
+  // 本机回环 HTTP：Ollama 返回真实 eval_duration → AgentLoop 汇总成 tok/s
+  const http14 = require('node:http');
+  const srv14 = http14.createServer((req, res) => {
+    req.on('data', () => {});
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        message: { role: 'assistant', content: '查到了，就这么回事。' },
+        prompt_eval_count: 120, eval_count: 60, eval_duration: 2e9,
+      }));
+    });
+  });
+  await new Promise((r) => srv14.listen(0, '127.0.0.1', r));
+  try {
+    k14.agent.setConfig({ provider: 'ollama', serviceUrl: `http://127.0.0.1:${srv14.address().port}`, model: 'qwen2.5' });
+    const mr = await k14.agent.chat({ message: '测试一下' });
+    assert.equal(mr.mode, 'model');
+    assert.equal(mr.metrics.completionTokens, 60, '真实输出 token 数');
+    assert.equal(mr.metrics.tokensPerSecond, 30, '60 tokens / 2s = 30 tok/s');
+    assert.equal(mr.metrics.source, 'ollama');
+  } finally { srv14.close(); }
+  const off14 = await k14.agent.chat({ message: '今天做了什么', useLLM: false });
+  assert.ok(!off14.metrics, '离线指令模式不伪造 tok/s');
+  ok('运行指标与模型预设：三协议 usage / 真实 tok/s / 一键切换大脑 / 离线不伪造');
+
+  // ---- 15. 弹窗回调顺序（防止「点保存没反应」回归）----
+  // UI.closeModal() 会同步触发 onClose；若先关再 resolve，Promise 已被 onClose 定成 null，
+  // 后面的 resolve(config) 会被忽略，界面表现为点击按钮毫无反应。
+  const viewFiles = ['agent.js', 'manager.js', 'settings.js', 'generic.js', 'navigation.js', 'ledger.js', 'life.js'];
+  const unsafe = viewFiles.filter((f) => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', f), 'utf8');
+    return /UI\.closeModal\(\);\s*resolve\(/.test(src) || /UI\.closeModal\(\);\s*finish\(/.test(src);
+  });
+  assert.deepEqual(unsafe, [], '弹窗必须先定住结果再关闭，不能出现 closeModal 后 resolve');
+  ok('弹窗回调顺序：配置 / 创建模块等弹窗不会静默吞掉结果');
+
+  // ---- 16. 本地模型接入地址解析（llama.cpp / LM Studio 用「本地服务地址」）----
+  const RE = WBCore.LLM.resolveEndpoint;
+  assert.equal(RE('llamacpp', 'https://api.openai.com/v1', 'http://127.0.0.1:8080'), 'http://127.0.0.1:8080/v1/chat/completions', '本地代理优先 serviceUrl 并补 /v1');
+  assert.equal(RE('lmstudio', 'https://api.openai.com/v1', 'http://localhost:1234'), 'http://localhost:1234/v1/chat/completions', 'LM Studio 同样处理');
+  assert.equal(RE('llamacpp', 'http://127.0.0.1:8080/v1', 'http://127.0.0.1:11434'), 'http://127.0.0.1:8080/v1/chat/completions', '只改 baseUrl 也能连本地');
+  assert.equal(RE('ollama', '', 'http://127.0.0.1:11434'), 'http://127.0.0.1:11434/api/chat', 'Ollama 走 /api/chat');
+  assert.equal(RE('openai', 'https://api.openai.com/v1', ''), 'https://api.openai.com/v1/chat/completions', 'OpenAI 默认地址不变');
+  assert.equal(RE('claude', 'https://api.anthropic.com', ''), 'https://api.anthropic.com/v1/messages', 'Claude 不会拼出重复的 /v1');
+  const localClient = new WBCore.LLM.LLMClient({ provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8080', model: '' });
+  assert.ok(localClient.isConfigured(), '本地模型名可留空');
+  assert.equal(localClient._endpoint().url, 'http://127.0.0.1:8080/v1/chat/completions');
+  assert.equal(new WBCore.LLM.LLMClient({ provider: 'llamacpp' }).isConfigured(), false, '没填本地地址视为未配置');
+
+  const http16 = require('node:http');
+  const seen16 = [];
+  const srv16 = http16.createServer((req, res) => {
+    let raw = ''; req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body = {}; try { body = JSON.parse(raw); } catch { /* ignore */ }
+      seen16.push({ url: req.url, body });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } }));
+    });
+  });
+  await new Promise((r) => srv16.listen(0, '127.0.0.1', r));
+  try {
+    const c16 = new WBCore.LLM.LLMClient({ provider: 'llamacpp', serviceUrl: `http://127.0.0.1:${srv16.address().port}`, model: '', maxTokens: 8 });
+    const r16 = await c16.chat({ messages: [{ role: 'user', content: 'hi' }], system: '', tools: [] });
+    assert.ok(r16.ok, '本地 OpenAI 兼容请求成功');
+    assert.equal(seen16[0].url, '/v1/chat/completions', '请求路径自动补 /v1');
+    assert.ok(seen16[0].body.model, 'model 留空时自动补占位值');
+    assert.equal(r16.metrics.completionTokens, 2, '本地服务 usage 正确解析');
+  } finally { srv16.close(); }
+  ok('本地模型接入：serviceUrl 生效 / 自动补 /v1 / model 可留空 / 真实 HTTP 路径正确');
+
+  // ---- 17. 工具调用能力探测与「不把编造当真实数据」 ----
+  const decOA17 = new WBCore.LLM.LLMClient({ provider: 'openai', apiKey: 'k', model: 'm' });
+  const jsonCall = decOA17.decode({ choices: [{ message: { role: 'assistant', content: '{"tool":"query_module","arguments":{"module_id":"ledger"}}' } }] });
+  assert.equal(jsonCall.toolCalls.length, 1, 'OpenAI 兼容端点也支持文本 JSON 工具协议');
+  assert.equal(jsonCall.toolCalls[0].arguments.module_id, 'ledger');
+
+  const http17 = require('node:http');
+  const srv17 = http17.createServer((req, res) => {
+    req.on('data', () => {});
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      // 模拟 llama.cpp Content-only：忽略 tools，只回自然语言（甚至编造金额）
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '今天收入 7000 元。' } }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } }));
+    });
+  });
+  await new Promise((r) => srv17.listen(0, '127.0.0.1', r));
+  try {
+    const url17 = `http://127.0.0.1:${srv17.address().port}`;
+    const c17 = new WBCore.LLM.LLMClient({ provider: 'llamacpp', serviceUrl: url17, model: '', maxTokens: 32 });
+    const one = await c17.chat({ messages: [{ role: 'user', content: '我今天收入多少' }], system: '', tools: [{ name: 'query_module', description: 'x', parameters: { type: 'object' } }] });
+    assert.equal(one.toolsIgnored, true, '模型忽略 tools 时被标记');
+    assert.equal(c17.describe().toolSupport, 'none', '大脑状态标为不支持工具调用');
+    assert.equal((await c17.testConnection()).toolSupport, 'none', '测试连接能探测出能力缺失');
+
+    const k17 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
+    k17.agent.setConfig({ provider: 'llamacpp', serviceUrl: url17, model: '', maxTokens: 32 });
+    const ask = await k17.agent.chat({ message: '我今天收入多少' });
+    assert.equal(ask.toolTrace.length, 0);
+    assert.ok(ask.toolWarning && ask.toolWarning.includes('没有调用'), '数据查询被明确标注不是真实数据');
+    const small = await k17.agent.chat({ message: '你叫什么名字' });
+    assert.ok(!small.toolWarning, '闲聊不受影响');
+  } finally { srv17.close(); }
+  ok('工具能力探测：忽略 tools 的模型不伪装成查过数据 / 文本 JSON 协议 / 闲聊不打扰');
+
+  // ---- 18. 助理身份与多套模型配置 ----
+  const k18 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
+  assert.equal(k18.agent.identity().name, '小秘', '默认助理名');
+  assert.equal(k18.agent._detectRename('你叫小爱同学'), '小爱同学', '对话改名');
+  assert.equal(k18.agent._detectRename('以后叫你阿秘'), '阿秘');
+  assert.equal(k18.agent._detectRename('改名叫小台'), '小台');
+  assert.equal(k18.agent._detectRename('你叫什么名字'), null, '问名字不是改名');
+  assert.equal(k18.agent._detectRename('今天花了多少钱'), null, '普通问句不误判');
+  assert.equal(k18.agent.setIdentity({ name: '小台', avatar: '台', avatarColor: 'c4' }).avatarColor, 'c4');
+  const rn18 = await k18.agent.chat({ message: '你叫小爱同学', useLLM: false });
+  assert.ok(rn18.identityUpdated && rn18.identityUpdated.name === '小爱同学', '对话改名返回身份');
+  assert.ok(rn18.reply.includes('小爱同学'));
+  assert.equal(k18.agent.identity().name, '小爱同学', '名字持久化');
+
+  k18.agent.saveProfile('本地模型', { provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8080', model: '' });
+  const pr18 = k18.agent.profiles();
+  assert.equal(pr18.list.length, 1, '模型名留空也能保存配置');
+  assert.ok(pr18.list[0].endpoint.includes('/v1/chat/completions'), '配置记录实际端点');
+  const saved18 = k18.agent.saveProfile('本地备用');
+  assert.equal(saved18.list.length, 2, '另存当前配置');
+  assert.equal(saved18.active, saved18.list[1].id);
+  const firstId18 = saved18.list[0].id, secondId18 = saved18.list[1].id;
+  assert.equal(k18.agent.switchProfile(firstId18).describe.provider, 'llamacpp', '开关切回第一套');
+  assert.equal(k18.agent.profiles().active, firstId18, '切换后 active 保持用户点选项');
+  assert.equal(k18.agent.removeProfile(secondId18).list.length, 1, '删除配置');
+
+  const idRpc = await WBCore.RPC.handle(k18, 'agent.identity', {});
+  assert.equal(idRpc.data.name, '小爱同学', 'agent.identity RPC');
+  const setRpc = await WBCore.RPC.handle(k18, 'agent.identity.set', { identity: { name: '阿秘' } });
+  assert.equal(setRpc.data.name, '阿秘', 'agent.identity.set RPC');
+  const svRpc = await WBCore.RPC.handle(k18, 'agent.profile.save', { name: '测试配置' });
+  assert.ok(svRpc.success && svRpc.data.list.length === 2, 'agent.profile.save RPC');
+  const rmRpc = await WBCore.RPC.handle(k18, 'agent.profile.remove', { id: svRpc.data.list[1].id });
+  assert.ok(rmRpc.success && rmRpc.data.list.length === 1, 'agent.profile.remove RPC');
+
+  // 旧版只存单份 agent_config：构造新内核时应自动迁移成一份可切换配置
+  const dir18 = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-identity-'));
+  try {
+    const fsAdapter = new WBCore.Storage.FsAdapter(dir18);
+    WBCore.Storage.writeJson(fsAdapter, 'agent_config', { provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'k', model: 'gpt-4o-mini' });
+    const k18b = createKernel({ adapter: fsAdapter, seedSamples: true });
+    assert.equal(k18b.agent.profiles().list.length, 1, '旧单配置自动迁移为预设');
+  } finally { fs.rmSync(dir18, { recursive: true, force: true }); }
+  ok('助理身份与多套配置：对话改名 / 头像 / 自动迁移 / 另存·切换·删除 / RPC');
+
+  // ---- 19. 图片头像 / 写入权限 / 配置编辑 / 自选数据目录 ----
+  const k19 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
+  const pic19 = 'data:image/jpeg;base64,QUJD';
+  assert.equal(k19.agent.setIdentity({ avatarData: pic19 }).avatarData, pic19, '可保存上传的头像');
+  assert.equal(k19.agent.setIdentity({ avatarData: '' }).avatarData, '', '可清除图片回到文字头像');
+  assert.equal(k19.agent.setIdentity({ avatarData: 'javascript:alert(1)' }).avatarData, '', '非图片数据被拒绝');
+
+  // 配置编辑：密钥掩码不被写回
+  k19.agent.saveProfile('GPT', { provider: 'openai', apiKey: 'sk-abcdefgh', model: 'gpt-4o-mini' });
+  const pid19 = k19.agent.profiles().list[0].id;
+  const editable = k19.agent.getProfile(pid19);
+  assert.ok(editable.config.apiKey.includes('••••••'), '编辑时密钥掩码');
+  k19.agent.updateProfile(pid19, Object.assign({}, editable.config, { model: 'gpt-4o' }));
+  assert.equal(k19.agent.getProfile(pid19).config.model, 'gpt-4o', '编辑写回预设');
+  assert.equal(k19.agent.brain().model, 'gpt-4o', '正在使用的配置立即生效');
+  assert.equal(k19.agent.profiles().active, pid19, '编辑不新建预设');
+  const rawCfg = k19.agent._profiles().list[0].config;
+  assert.equal(rawCfg.apiKey, 'sk-abcdefgh', '原密钥未被掩码覆盖');
+
+  // 写入权限：默认需确认，切到 auto 后模型提案直接落库
+  const WriteBrain = class {
+    constructor() { this.config = { maxToolRounds: 6 }; }
+    isConfigured() { return true; }
+    describe() { return { provider: 'openai', providerLabel: 'Mock', configured: true, model: 'mock', toolCalling: true, maxToolRounds: 6, toolSupport: 'supported' }; }
+    async chat() {
+      return { ok: true, text: '', toolsIgnored: false, metrics: null, toolCalls: [{ id: 'w19', name: 'propose_write', arguments: {
+        module_id: 'navigation', payload: { name: '自动写入', url: 'https://auto.example', description: '测试', tags: [] }, reason: '测试',
+      } }] };
+    }
+  };
+  k19.agent.llm = new WriteBrain();
+  assert.equal(k19.agent.writeMode(), 'confirm');
+  const count19 = () => k19.registry.invoke('navigation', 'query', {}, { actor: 'user' }).data.total;
+  const before19 = count19();
+  const needConfirm = await k19.agent.chat({ message: '把 https://auto.example 收入导航' });
+  assert.ok(needConfirm.needsConfirm && needConfirm.preview, '默认模式给出变更预览');
+  assert.equal(count19(), before19, '未确认不落库');
+  await WBCore.RPC.handle(k19, 'agent.writeMode.set', { mode: 'auto' });
+  const autoWrite = await k19.agent.chat({ message: '把 https://auto.example 收入导航' });
+  assert.equal(autoWrite.autoApplied, true, '自动模式直接写入');
+  assert.ok(!autoWrite.needsConfirm, '自动模式不再弹确认卡');
+  assert.equal(count19(), before19 + 1, '数据确实落库');
+  // 离线指令兜底也遵守同一权限
+  const k19off = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
+  k19off.agent.setWriteMode('auto');
+  const offBefore = k19off.registry.invoke('ledger', 'query', {}, { actor: 'user' }).data.total;
+  const offAuto = await k19off.agent.chat({ message: '记一笔午饭 35 元', useLLM: false });
+  assert.equal(offAuto.autoApplied, true, '离线模式也自动写入');
+  assert.ok(!offAuto.needsConfirm, '离线模式不再弹确认卡');
+  assert.equal(k19off.registry.invoke('ledger', 'query', {}, { actor: 'user' }).data.total, offBefore + 1);
+
+  // 自选数据目录：只复制不删除，指针文件在测试后恢复
+  const cfgFile19 = path.join(__dirname, '..', 'workbench.path.json');
+  const backup19 = fs.existsSync(cfgFile19) ? fs.readFileSync(cfgFile19, 'utf8') : null;
+  const tmp19 = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-datadir-'));
+  try {
+    const oldDir = path.join(tmp19, 'data');
+    fs.mkdirSync(oldDir, { recursive: true });
+    fs.writeFileSync(path.join(oldDir, 'workbench.json'), JSON.stringify({ version: 1, projects: [], categories: [], settings: {} }));
+    const wb19 = new Workbench({ dataFile: path.join(oldDir, 'workbench.json'), modulesDir: path.join(oldDir, 'modules'), migrateFrom: [] });
+    const info19 = await wb19.rpc('system.dataDir');
+    assert.equal(info19.data.supported, true, 'Node 宿主暴露数据目录能力');
+    assert.equal(info19.data.currentDir, oldDir);
+    const target19 = path.join(tmp19, 'newdata');
+    const set19 = await wb19.rpc('system.dataDir.set', { dir: target19 });
+    assert.ok(set19.data.copied >= 1, '已有数据复制到新目录');
+    assert.ok(fs.existsSync(path.join(target19, 'workbench.json')), '新目录含数据文件');
+    assert.ok(fs.existsSync(path.join(oldDir, 'workbench.json')), '旧目录保留为备份');
+    assert.equal(set19.data.pending, true, '提示重启后生效');
+    wb19.shutdown();
+  } finally {
+    if (backup19 !== null) fs.writeFileSync(cfgFile19, backup19, 'utf8');
+    else if (fs.existsSync(cfgFile19)) fs.unlinkSync(cfgFile19);
+    fs.rmSync(tmp19, { recursive: true, force: true });
+  }
+  ok('图片头像 / 写入权限双模式 / 配置编辑保留密钥 / 自选数据目录只复制不删');
+
+  // ---- 20. 新建配置 / 一句话多笔 / 全路径自动写入 ----
+  const k20 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false });
+  const count20 = () => k20.registry.invoke('ledger', 'query', {}, { actor: 'user' }).data.total;
+  k20.agent.setWriteMode('auto');
+  const multi = await k20.agent.chat({ message: '买菜花了99，打车20', useLLM: false });
+  assert.equal(multi.autoAppliedCount, 2, '一句话两笔一次写入 2 条');
+  assert.equal(multi.needsConfirm, false, '自动模式不弹确认');
+  assert.equal(count20(), 2);
+
+  // 模型调用失败走降级分支时，写入权限仍生效
+  k20.agent.llm = {
+    config: { maxToolRounds: 6 }, isConfigured: () => true,
+    describe: () => ({ provider: 'openai', providerLabel: 'Mock', configured: true, model: 'm', toolCalling: true, maxToolRounds: 6, toolSupport: 'supported' }),
+    async chat() { return { ok: false, code: 'LLM_ERROR', error: 'fetch failed' }; },
+  };
+  const fallback = await k20.agent.chat({ message: '记一笔晚饭 20 元' });
+  assert.ok(fallback.fallback && fallback.autoApplied, '降级路径也自动写入');
+  assert.equal(fallback.needsConfirm, false, '降级路径不再弹确认卡');
+  assert.equal(count20(), 3);
+
+  // 模型一次返回两个写提案：自动模式逐条落库，确认模式合并成一张多组预览卡
+  k20.agent.llm = {
+    config: { maxToolRounds: 6 }, isConfigured: () => true,
+    describe: () => ({ provider: 'openai', providerLabel: 'Mock', configured: true, model: 'm', toolCalling: true, maxToolRounds: 6, toolSupport: 'supported' }),
+    async chat() {
+      const mk = (id, amount, category, note) => ({ id, name: 'propose_write', arguments: { module_id: 'ledger', payload: { amount, type: 'expense', category, note }, reason: 'x' } });
+      return { ok: true, text: '', toolsIgnored: false, metrics: null, toolCalls: [mk('a', 11, '餐饮', 'A'), mk('b', 22, '交通', 'B')] };
+    },
+  };
+  const twoAuto = await k20.agent.chat({ message: '记两笔' });
+  assert.equal(twoAuto.autoAppliedCount, 2, '两个提案都自动写入');
+  assert.equal(count20(), 5);
+  await WBCore.RPC.handle(k20, 'agent.writeMode.set', { mode: 'confirm' });
+  const twoConfirm = await k20.agent.chat({ message: '记两笔' });
+  assert.ok(twoConfirm.needsConfirm && twoConfirm.preview.batches.length === 2, '确认模式合并为 2 组预览');
+  assert.ok(twoConfirm.preview.title.includes('2 条'), '标题显示条数');
+  const batchDone = await k20.agent.confirm({ token: twoConfirm.preview.token });
+  assert.ok(batchDone.ok && batchDone.data.count === 2, '一次确认写入 2 条');
+
+  // 「配置模型」新建：不覆盖已有同名配置，生成独立 id 并立即启用
+  const k20b = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false });
+  k20b.agent.setConfig({ provider: 'openai', apiKey: 'k1', model: 'm1' });
+  const before20 = k20b.agent.profiles().list.length;
+  const created20 = k20b.agent.saveProfile('新配置', { provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'k2', model: 'm2' });
+  assert.equal(created20.list.length, before20 + 1, '新建配置新增一项');
+  assert.ok(created20.list.some((x) => x.id.startsWith('custom_')), '新配置有独立 id');
+  assert.equal(k20b.agent.brain().model, 'm2', '新配置立即启用');
+  ok('新建配置 / 一句话多笔 / 降级与多提案路径均遵守自动写入');
+
+  // ---- 21. 日志按内容判级 / 启动项目不整页刷新、不置顶 ----
+  const LL = require('../renderer/log-level.js');
+  const llamaLines = [
+    '0.45.628.145 I slot print_timing: id 0 | task 134 | prompt eval time = 93.35 ms / 269 tokens',
+    '0.45.628.150 I slot print_timing: id 0 | task 134 | eval time = 326.04 ms / 48 tokens',
+    '0.45.628.152 I slot print_timing: id 0 | task 134 | total time = 419.48 ms / 309 tokens',
+    '0.45.628.152 I slot print_timing: id 0 | task 134 | graphs reused = 168 / 168',
+    '0.45.628.174 I slot release: id 0 | task 134 | stop processing: n_tokens = 308, truncated = 0',
+  ];
+  for (const text of llamaLines) {
+    assert.equal(LL.levelOf({ stream: 'stderr', text }), 'info', `llama.cpp 正常计时日志不是错误：${text.slice(0, 30)}`);
+  }
+  assert.equal(LL.levelOf({ stream: 'stderr', text: 'INFO:     127.0.0.1 - "GET /health" 200 OK' }), 'info', 'stderr 里的 INFO 是正常输出');
+  assert.equal(LL.levelOf({ stream: 'stderr', text: 'WARN  deprecated config option' }), 'warn', '警告单独标 WRN');
+  assert.equal(LL.levelOf({ stream: 'stderr', text: 'npm ERR! missing script: dev' }), 'error', '真报错仍标 ERR');
+  assert.equal(LL.levelOf({ stream: 'stderr', text: 'ModuleNotFoundError: No module named PIL' }), 'error', '异常类型仍标 ERR');
+  assert.equal(LL.levelOf({ stream: 'stdout', text: '0 errors, 0 warnings' }), 'info', '统计行不误判');
+  assert.equal(LL.levelOf({ stream: 'system', text: '$ npm run dev' }), 'sys', '系统消息保留 SYS');
+  assert.equal(LL.levelOf({ stream: 'system', text: '⚠ 进程已退出（code=1）' }), 'error', '失败退出提示标 ERR');
+  const tb = [
+    { stream: 'stderr', text: 'Traceback (most recent call last):' },
+    { stream: 'stderr', text: '  File "cli.py", line 12, in <module>' },
+    { stream: 'stderr', text: '    from PIL import Image' },
+    { stream: 'stderr', text: "ModuleNotFoundError: No module named 'PIL'" },
+    { stream: 'stderr', text: '0.45.628.174 I slot print_timing: total time = 419 ms' },
+  ];
+  LL.decorate(tb);
+  assert.deepEqual(tb.map((x) => x.level), ['error', 'error', 'error', 'error', 'info'], 'traceback 整段标红，后续 INFO 不串色');
+  assert.equal(LL.TAGS.error, 'ERR');
+
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'legacy.html'), 'utf8');
+  assert.ok(!/line\.stream === 'stderr' \? 'ERR'/.test(appSrc), '不再按流一刀切标 ERR');
+  assert.ok(/applySnapshot\(payload\)/.test(appSrc), 'change 事件走增量补丁而不是整页 render');
+  assert.ok(/rebuildProjectsSeamlessly/.test(appSrc), '必须重建卡片时保住滚动与焦点');
+  assert.ok(/body\.querySelector\('iframe\.legacy-frame'\)/.test(shellSrc), 'legacy iframe 复用、不重建');
+  assert.ok(/mod\.metadata\.ui === 'legacy'/.test(shellSrc), '后端 change 不触发 iframe 重建');
+  assert.ok(/if \(next === state\.view\)/.test(shellSrc), '点击当前导航不强制置顶');
+  assert.ok(!/\[data-stream="stderr"\]/.test(cssSrc), '样式不再按 stderr 上红');
+  assert.ok(htmlSrc.includes('log-level.js') && htmlSrc.includes('data-stream="problem"'), '页面加载判级模块、页签按级别筛选');
+  ok('日志按内容判级 / 启动不整页刷新、滚动不置顶');
+
+  // ---- 22. 编辑=更新 / 删除不复活 / 草稿测试零副作用 ----
+  const k22 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false });
+  const s22 = k22.agent.saveProfile('Qwen-9b', { provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8080', model: 'Qwen-9b' });
+  const id22 = s22.list[0].id;
+  // 编辑弹窗里点「测试连接」：用临时客户端测草稿，不落盘、不新增、不改当前大脑
+  const t22 = await WBCore.RPC.handle(k22, 'agent.testConfig', { config: { provider: 'offline', model: 'draft' } });
+  assert.equal(t22.success, true, 'agent.testConfig RPC 可用');
+  assert.equal(t22.data.ok, false, '草稿为离线时明确返回不可用');
+  assert.equal(k22.agent.profiles().list.length, 1, '测试草稿不新增配置');
+  assert.equal(k22.agent.brain().model, 'Qwen-9b', '测试草稿不改变当前大脑');
+  // 编辑：只更新这一份，数量与 id 不变，名称/端点同步
+  const u22 = k22.agent.updateProfile(id22, Object.assign({}, k22.agent.getProfile(id22).config, { model: 'Qwen-9b123' }));
+  assert.equal(u22.list.length, 1, '编辑不新增配置');
+  assert.equal(u22.list[0].id, id22, '编辑保持同一份 id');
+  assert.equal(u22.list[0].name, 'Qwen-9b123', '名称随模型更新');
+  assert.equal(k22.agent.brain().model, 'Qwen-9b123', '正在使用的配置立即生效');
+  // 切换配置不再追加重复项
+  k22.agent.saveProfile('备用', { provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8081', model: 'B' });
+  const n22 = k22.agent.profiles().list.length;
+  k22.agent.switchProfile(id22);
+  assert.equal(k22.agent.profiles().list.length, n22, '切换配置不新增');
+  // 删除后再切换，删掉的那份不会复活
+  const del22 = k22.agent.profiles().list.find((x) => x.id !== id22).id;
+  k22.agent.removeProfile(del22);
+  k22.agent.switchProfile(id22);
+  assert.ok(!k22.agent.profiles().list.some((x) => x.id === del22), '删除的配置不会复活');
+  // 删掉正在使用的那份：实时大脑回到离线，列表为空且不会被重新迁移出来
+  k22.agent.removeProfile(id22);
+  assert.equal(k22.agent.profiles().list.length, 0, '列表已删空');
+  assert.equal(k22.agent.brain().mode, 'offline', '删空后实时大脑回到离线');
+
+  const dir22 = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-profiles-'));
+  try {
+    // 用户删空配置后重启：已有空列表文件，不能又从 agent_config 迁移出一份
+    const fa = new WBCore.Storage.FsAdapter(dir22);
+    WBCore.Storage.writeJson(fa, 'agent_config', { provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8080', model: 'Qwen-9b' });
+    WBCore.Storage.writeJson(fa, 'agent_profiles', { active: null, list: [] });
+    const k22b = createKernel({ adapter: fa, seedSamples: false });
+    assert.equal(k22b.agent.profiles().list.length, 0, '删空配置后重启不会复活');
+
+    // 旧版脏数据：内容派生 id + 参数完全相同的重复项 → 一次性规范化
+    const dir22c = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-profiles-legacy-'));
+    try {
+      const fb = new WBCore.Storage.FsAdapter(dir22c);
+      const cfgA = { provider: 'llamacpp', baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'Qwen-9b', serviceUrl: 'http://127.0.0.1:8080', temperature: 0.3, maxTokens: 1024, maxToolRounds: 6 };
+      const cfgB = Object.assign({}, cfgA, { model: 'Qwen-9b123' });
+      WBCore.Storage.writeJson(fb, 'agent_profiles', {
+        active: 'llamacpp:Qwen-9b',
+        list: [
+          { id: 'openai:Qwen-9b', name: 'Qwen-9b', config: cfgA },
+          { id: 'llamacpp:Qwen-9b', name: 'Qwen-9b', config: cfgB },
+          { id: 'llamacpp:Qwen-9b123', name: 'Qwen-9b123', config: cfgB },
+        ],
+      });
+      const k22c = createKernel({ adapter: fb, seedSamples: false });
+      const pr22 = k22c.agent.profiles();
+      assert.equal(pr22.list.length, 2, '参数完全相同的重复配置被合并');
+      assert.ok(pr22.list.every((x) => x.id.startsWith('custom_')), '旧派生 id 换成稳定 id');
+      assert.ok(pr22.list.some((x) => x.name === 'Qwen-9b123'), '编辑后遗留的旧名称被修复');
+      assert.ok(pr22.list.some((x) => x.id === pr22.active), 'active 指向保留下来的配置');
+      assert.equal(k22c.agent.profiles().list.length, 2, '规范化结果幂等');
+    } finally { fs.rmSync(dir22c, { recursive: true, force: true }); }
+  } finally { fs.rmSync(dir22, { recursive: true, force: true }); }
+  ok('编辑只更新不新增 / 删除不复活 / 草稿测试零副作用 / 旧配置去重');
+
+  // ---- 23. 大脑状态缓存 / 主题化下拉 / iframe 无感状态刷新 ----
+  const k23 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false });
+  let probes23 = 0;
+  k23.agent.llm = {
+    config: { maxToolRounds: 6 },
+    isConfigured: () => true,
+    getConfig: () => ({ provider: 'llamacpp', serviceUrl: 'http://127.0.0.1:8080', model: 'm', maxTokens: 64 }),
+    describe: () => ({ provider: 'llamacpp', providerLabel: 'Mock', configured: true, model: 'm', toolCalling: true, maxToolRounds: 6, toolSupport: 'supported' }),
+    async testConnection() { probes23++; return { ok: true, endpoint: 'http://127.0.0.1:8080/v1/chat/completions', toolSupport: 'supported' }; },
+    setConfig(p) { this.config = Object.assign({}, this.config, p); return this.config; },
+  };
+  const st1 = await WBCore.RPC.handle(k23, 'agent.brainStatus', {});
+  const st2 = await WBCore.RPC.handle(k23, 'agent.brainStatus', {});
+  assert.ok(st1.success && st1.data.ok && st2.success, 'agent.brainStatus RPC 可用');
+  assert.equal(probes23, 1, '30 秒内同配置复用状态缓存，设置页与输入框不重复发请求');
+  const force = await WBCore.RPC.handle(k23, 'agent.testBrain', {});
+  assert.ok(force.success && probes23 === 2, '显式测试连接强制刷新并更新缓存');
+
+  const uiSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'ui-core.js'), 'utf8');
+  const agentSrc23 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'agent.js'), 'utf8');
+  const shellSrc23 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell.js'), 'utf8');
+  const appSrc23 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const cssSrc23 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell.css'), 'utf8');
+  assert.ok(/function selectMenu\(/.test(uiSrc) && /selectMenu, closeSelectMenus/.test(uiSrc), '主题化下拉组件已导出');
+  assert.ok(/UI\.selectMenu\(/.test(agentSrc23), '输入框改用自定义下拉');
+  assert.ok(!/<select[^>]*id="brainSelect"|<select[^>]*id="writeModeSelect"/.test(agentSrc23), '不再有原生蓝色下拉');
+  assert.ok(/agent\.brainStatus/.test(agentSrc23) && /compose-status/.test(agentSrc23), '输入框读取并显示真实连接状态');
+  assert.ok(/profileOptions\(profiles, brain\)/.test(agentSrc23) && /activeHit \? activeHit\.id/.test(agentSrc23), '下拉读取已保存配置与 active');
+  assert.ok(/\.wb-select-menu/.test(cssSrc23) && /\.wb-select-option\[aria-selected/.test(cssSrc23), '下拉有主题化菜单样式');
+  assert.ok(/forwardLegacyEvent/.test(shellSrc23) && /postMessage\(\{ __wbEvent: evt \}/.test(shellSrc23), '外壳把后端事件转发进 iframe');
+  assert.ok(/__wbEvent/.test(appSrc23) && /refreshSnapshotSilently/.test(appSrc23), '内嵌页走转发通道并静默重取快照');
+  ok('大脑状态缓存 / 主题化下拉 / iframe 无感状态刷新');
+
+  // ---- 24. 时间解析 / 建模块意图 / 动态状态 / 到点提醒 / 多模态 / 前端交互 ----
+  const k24 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false });
+  const now24 = new Date(2026, 10, 9, 12, 0, 0).getTime();   // 2026-11-09 12:00 本机时间
+  const p9 = WBCore.Util.parseDateTime('明天早上9点开会', now24);
+  assert.ok(p9 && new Date(p9.ts).getHours() === 9 && new Date(p9.ts).getDate() === 10, '「明天早上9点」解析成本地 09:00');
+  const p15 = WBCore.Util.parseDateTime('后天下午3点提醒我去医院', now24);
+  assert.ok(p15 && new Date(p15.ts).getHours() === 15 && new Date(p15.ts).getDate() === 11, '「后天下午3点」解析成 15:00');
+  assert.equal(k24.intentEngine.parse('帮我加一个待办模块，有时间能提醒我，比如：明天早上9点开会', { now: now24 }).kind,
+    'create-module', '「加一个待办模块」不再被当成记一条事项');
+  assert.equal(k24.intentEngine.parse('我想记录待办事项', { now: now24 }).kind, 'create-module', '旧说法仍然建模块');
+
+  const gen24 = k24.generator.generate('帮我加一个待办模块，有时间能提醒我');
+  assert.ok(gen24.success, '待办模块生成成功');
+  const todoId = gen24.data.definition.metadata.id;
+  const todoSchema = k24.registry.get(todoId).schema;
+  assert.ok(todoSchema.fields.some((f) => f.key === 'remindAt'), '待办模板带「提醒时间」');
+  assert.ok(todoSchema.fields.find((f) => f.key === 'status').options.some((o) => (o.value || o) === '已过期'), '状态预置「已过期」');
+  assert.equal(todoSchema.fields.find((f) => f.key === 'priority').default, '中', '优先级默认「中」');
+
+  const w24 = k24.registry.invoke(todoId, 'mutate', { action: 'create', payload: {
+    title: '测试过期事项', status: '待确认', priority: '高', dueAt: now24 - 3600000, remindAt: now24 - 3600000,
+  } }, { actor: 'user' });
+  assert.ok(w24.success, `新状态值不再阻断写入：${w24.error && w24.error.message}`);
+  assert.ok(k24.registry.get(todoId).schema.fields.find((f) => f.key === 'status').options.some((o) => (o.value || o) === '待确认'),
+    '新状态自动补进 schema');
+  const sch = WBCore.Tools.execute('propose_module_schema', { module_id: todoId, field_key: 'status', add_options: ['已归档'] },
+    { registry: k24.registry, datalayer: k24.datalayer, generator: k24.generator });
+  assert.ok(sch.success && sch.data.__proposal === 'schema', '修改状态枚举工具产出提案');
+  assert.equal(k24.intentEngine.parse('状态应该新增一个已归档', { now: now24 }).kind, 'modify-schema', '离线也能识别新增状态');
+
+  const r24 = new WBCore.Reminder.ReminderService(k24, { emit: () => {} });
+  const hits24 = r24.scan(now24);
+  assert.ok(hits24.some((h) => h.title === '测试过期事项'), '到点事项被扫描到');
+  assert.equal(r24.scan(now24).length, 0, '同一事项只提醒一次');
+  const row24 = k24.registry.invoke(todoId, 'query', { limit: 100 }, { actor: 'system' }).data.items.find((x) => x.title === '测试过期事项');
+  assert.equal(row24.status, '已过期', '过期事项自动改成「已过期」');
+  const up24 = await WBCore.RPC.handle(k24, 'reminder.upcoming', { hours: 24 });
+  assert.ok(up24.success && Array.isArray(up24.data.items), 'reminder.upcoming RPC 可用');
+
+  const img24 = 'data:image/png;base64,iVBORw0KGgo=';
+  const oa24 = new WBCore.LLM.LLMClient({ provider: 'openai' }).encodeMessages([{ role: 'user', content: '看看', images: [img24] }], 'sys');
+  assert.ok(Array.isArray(oa24[1].content) && oa24[1].content.some((b) => b.type === 'image_url'), 'OpenAI 兼容协议带 image_url');
+  const cl24 = new WBCore.LLM.LLMClient({ provider: 'claude' }).encodeMessages([{ role: 'user', content: '看看', images: [img24] }], 'sys');
+  assert.ok(cl24[0].content.some((b) => b.type === 'image'), 'Claude 协议带 base64 image');
+  const ol24 = new WBCore.LLM.LLMClient({ provider: 'ollama' }).encodeMessages([{ role: 'user', content: '看看', images: [img24] }], 'sys');
+  assert.equal(ol24[1].images[0], 'iVBORw0KGgo=', 'Ollama 协议带纯 base64');
+
+  const css24 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell.css'), 'utf8');
+  const chat24 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'agent.js'), 'utf8');
+  const gen24src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'generic.js'), 'utf8');
+  const set24 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'settings.js'), 'utf8');
+  const core24 = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'ui-core.js'), 'utf8');
+  assert.ok(/user-select: text/.test(css24), '聊天文字显式允许框选复制');
+  assert.ok(/addEventListener\('paste'/.test(chat24) && /pendingImages/.test(chat24), '输入框支持粘贴图片');
+  assert.ok(/renderBoard/.test(gen24src) && /已过期/.test(gen24src), '按状态分栏且含已过期列');
+  assert.ok(/agent\.brainStatus/.test(set24) && !/lastCheck/.test(set24), '设置页状态读同一份内核缓存');
+  assert.ok(/TOAST_LIMIT/.test(core24), 'toast 有去重与数量上限');
+  ok('时间解析 / 建模块意图 / 动态状态 / 到点提醒 / 图片粘贴 / 状态看板 / 连接状态与 toast');
 
   console.log(`\n  模块架构测试：${passed}/${passed} 组全部通过`);
 }

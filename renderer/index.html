@@ -28,6 +28,7 @@
       <div class="titlebar-right">
         <span class="demo-badge" id="demoBadge" hidden>演示数据</span>
         <span class="sync-chip" id="syncChip"><span class="sync-dot"></span><span id="syncLabel">本地已保存</span></span>
+        <button class="icon-btn" id="settingsBtn" title="工作台设置" aria-label="工作台设置"></button>
         <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色" aria-label="切换主题"></button>
         <div class="win-controls" id="winControls">
           <button data-win="minimize" aria-label="最小化">&#8722;</button>
@@ -39,22 +40,14 @@
 
     <div class="shell">
       <aside class="sidebar">
-        <div class="side-head"><span class="eyebrow">工作台模块</span><span class="side-count" id="moduleCount"></span></div>
+        <div class="side-head">
+          <span class="eyebrow">工作台模块</span><span class="side-count" id="moduleCount"></span>
+          <button class="side-collapse" id="sidebarToggle" title="收起侧边栏" aria-label="收起 / 展开侧边栏"></button>
+        </div>
         <nav class="module-nav" id="moduleNav" aria-label="模块导航"></nav>
         <div class="side-rule"></div>
         <div class="side-head"><span class="eyebrow">系统</span></div>
         <nav class="module-nav" id="systemNav" aria-label="系统导航"></nav>
-        <div class="side-bottom">
-          <div class="backup-box">
-            <span class="eyebrow">数据备份</span>
-            <div class="backup-actions">
-              <button class="side-btn" id="exportAllBtn">导出 JSON 备份</button>
-              <button class="side-btn" id="importAllBtn">导入恢复</button>
-            </div>
-            <input type="file" id="importAllFile" accept="application/json,.json" hidden>
-          </div>
-          <div class="storage"><span class="storage-dot"></span><span id="modeLabel">本地 JSON 存储</span></div>
-        </div>
       </aside>
 
       <main class="main">
@@ -66,7 +59,6 @@
     <nav class="mobile-tabs" id="mobileTabs" aria-label="移动端模块导航"></nav>
   </div>
 
-  <div class="backup-tip" id="backupTip" hidden></div>
   <div class="modal-root" id="modalRoot" hidden>
     <div class="modal-backdrop" data-close="1"></div>
     <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div>
@@ -88,6 +80,8 @@
   <script src="../core/modules/datalayer.js"></script>
   <script src="../core/modules/intent.js"></script>
   <script src="../core/modules/modulegen.js"></script>
+  <script src="../core/modules/tools.js"></script>
+  <script src="../core/modules/reminder.js"></script>
   <script src="../core/modules/llm.js"></script>
   <script src="../core/modules/agent.js"></script>
   <script src="../core/modules/rpc.js"></script>
@@ -104,6 +98,7 @@
   <script src="modules/life.js"></script>
   <script src="modules/generic.js"></script>
   <script src="modules/manager.js"></script>
+  <script src="modules/settings.js"></script>
   <script src="shell.js"></script>
 </body>
 </html>

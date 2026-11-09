@@ -62,7 +62,7 @@
 │  └ 未分类     │  └──────┘ └──────┘ └──────┘  底部：最近启动 + 操作按钮  │
 │              ├───────────────────────────────────────────────────────┤
 │ 运行概览      │ console (308px, 可折叠为 44px)                          │
-│ 批量分析入口  │  [▤ 实时日志 · 项目名 · 状态] [全部|输出|错误] [过滤] …   │
+│ 批量分析入口  │  [▤ 实时日志 · 项目名 · 状态] [全部|输出|异常] [过滤] …   │
 │ 存储标识      │  0001  16:04:21  OUT  VITE ready in 412ms               │
 │              │  0002  16:04:22  ERR  ModuleNotFoundError: …            │
 │              ├───────────────────────────────────────────────────────┤
@@ -78,7 +78,7 @@
 | 状态分段控件 | `#statusFilter` | 全部 / 运行中 / 异常，与分类、搜索叠加过滤 |
 | 项目卡片网格 | `app.js#renderProjects` | `auto-fill minmax(300px,1fr)` 响应式网格；顶部状态条、名称/描述/分类/命令/路径、底部最近启动与启停/编辑/删除；点击整卡加载日志 |
 | 空状态 | `.empty` | 区分「无项目」与「筛选无结果」，前者给两个登记入口并有教学文案 |
-| 日志控制台 | `app.js#renderLogs` | 增量追加 DOM；按流/关键字过滤；暂停缓冲；自动滚动；清空；折叠 |
+| 日志控制台 | `app.js#renderLogs` + `log-level.js` | 增量追加 DOM；**按内容级别**（OUT / WRN / ERR / SYS）与关键字过滤；暂停缓冲；自动滚动；清空；折叠。级别不按 stdout/stderr 判定，避免把 stderr 里的普通 INFO 误报为错误 |
 | 弹窗层 | `app.js#openModal` | 项目表单 / 批量向导 / 目录浏览器 / 分类管理 / 分析整理 / 确认框 |
 | Toast | `app.js#toast` | 成功 / 错误 / 提示三类，左色条区分 |
 
@@ -88,6 +88,8 @@
 - **批量登记**：多选文件夹 → 逐个 `folder.inspect` → 预览向导（可勾选、可逐项改名称/命令/描述/分类）→ `project.batch` 一次性创建 → 对修改过的条目补 `project.update`。
 - **启动监控**：`启动` → 自动选中项目 → `project.start` → `starting → running`，stdout/stderr 实时流入 → 退出时 `stopped`（code=0）或 `failed`（非 0），弹出明确提示并保留 system 日志。
 - **日志阅读**：暂停后新行进入 `pending` 缓冲并显示待显示条数，恢复时批量补渲染；关键字命中用 `<mark>` 高亮（DOM 文本节点拼接，非 innerHTML 注入）。
+- **无感状态更新**：后端 `change` 事件到达时，外层 Shell 对 `legacy` 视图只刷新侧边栏计数、**复用已存在的 iframe**（重建会让内嵌页整页重载、日志与滚动归零）；内层 `app.js#applySnapshot` 只就地改卡片里的状态徽标、启停按钮与最近启动时间，不重铺 `innerHTML`。仅当可见项目集合真的变化时才重建，并同步恢复滚动位置与按钮焦点；关闭「自动滚动」后重绘日志也瞬时还原滚动位置。点击当前导航不再强制 `scrollTop=0`。
+- **Electron 子框架事件通道**：`webContents.send` 只送达主框架，iframe 收不到 `change/state/log`，以前靠「重建 iframe 整页重载」顺带刷新状态，去掉重载后启动项目就显示不出「运行中」。现在主框架 `WB.on` 把 4 类事件用 `postMessage({__wbEvent})` 转发进 iframe，嵌入态 `app.js` 只监听这条通道（不再自行 `WB.on`，避免日志重复）；收到 `state` 时 `refreshSnapshotSilently()` 静默重取快照并就地打补丁。状态实时更新、页面零重载、滚动与日志都不丢。
 - **分类整理**：`批量分析与整理` 汇总分类/命令分布，可把当前筛选结果一键归入指定分类。
 
 ### 1.4 视觉系统（Impeccable · 「纸与墨」工业工作台）
@@ -154,6 +156,8 @@
 { "id": 421, "projectId": "prj_x", "ts": 1730000000000,
   "stream": "stdout | stderr | system", "text": "VITE ready in 412 ms" }
 ```
+
+`stream` 只表示**来源流**，不表示严重程度。`level`（`info | warn | error | sys`）由纯函数模块 `renderer/log-level.js` 按内容判定并在渲染时回填：显式 `INFO/WARN/ERROR` 级别标记、异常类型名（`*Error`/`*Exception`）、traceback 与缩进续行上下文、`0 errors` 之类统计行的排除。因此 llama.cpp 的 `slot print_timing`、uvicorn 的访问日志等写到 stderr 的正常输出显示为 `OUT`，真正的报错才标 `ERR`。
 
 **状态机**
 
@@ -377,11 +381,37 @@ npm test           # 核心链路冒烟测试（4 组）
 - 内置模块禁止卸载，自定义模块卸载默认保留数据（`purge` 才清除）。
 - 升级自动递增版本并保留数据，自定义模块可在管理页编辑字段（结构升级）或删除。
 
-### 6.4 Agent 中枢
+### 6.4 Agent 中枢：模型即大脑
 
-意图解析双保险：配置模型时先让 LLM 输出结构化意图 JSON（system prompt 注入全部模块 schema），解析失败或超时自动回退**离线中文规则引擎**——因此不配任何 API 也能准确理解「昨天花了多少钱」「今天做了什么」「昨天去了哪里」「MDN 是做什么的」。规则引擎负责时间词（今天/昨天/前天/本周/上周/本月/上月/今年/最近 N 天）、模块关键词路由、金额与 URL 抽取、分类推断。
+**模型不是意图分类器，而是工作台的大脑。** 它收到 system prompt（当前时间、已启用模块与字段摘要）和一组标准工具后，自己决定调用哪些工具、查哪个模块、如何组织自然语言回复。AgentLoop 只负责编排：
 
-所有查询经 `UnifiedDataLayer` 落到具体模块；写操作生成 `preview{token, changes[], warnings[]}`，前端渲染成可编辑的变更预览卡，用户点「确认执行」才调用 `confirm(token, payload)`。无法匹配时返回 `AGENT_NO_MODULE`（「未找到对应模块，是否创建新模块？」）并引导模块创建向导。
+```
+用户消息 → system prompt + 工具清单 → 模型
+   ↳ 返回 tool_calls → ToolRuntime 执行 → 结果回填 messages → 再问模型（最多 maxToolRounds 轮）
+   ↳ 返回文本 → 作为最终回复
+```
+
+- **工具层** `tools.js`：`list_modules / get_schema / query_module / search_workbench / propose_write / propose_module`。定义由注册中心**动态生成**，新增任何模块后模型立刻能查、能操作它，无需改代码。
+- **模型层** `llm.js`：AgentLoop 只说一种中立语言（中立 messages 含 `toolCalls` / `role:tool`，中立 tools 含 `parameters`），由适配器翻译成 OpenAI `tools` function calling、Claude `tool_use`/`tool_result`、Ollama `/api/chat tools`（含无原生工具模型的 JSON 兜底）；LM Studio / llama.cpp 走 OpenAI 兼容。**换模型只改配置**，编排与工具完全不动。
+- **端点解析** `resolveEndpoint(provider, baseUrl, serviceUrl)`：OpenAI 兼容地址自动补 `/v1/chat/completions`（已带 `/v1` 或完整路径时不重复），Claude 补 `/v1/messages` 且不产生双 `/v1`，Ollama 用 `/api/chat`。`llamacpp` / `lmstudio` **优先读「本地服务地址」serviceUrl**，只有它仍是默认 Ollama 地址时才回退 `baseUrl`；模型名可留空，请求时补 `local-model` 占位（本地服务使用自身已加载的模型）。该函数由内核与前端配置弹窗共用，弹窗据此实时显示「实际请求地址」，避免两处逻辑漂移；`isConfigured()` 对本地模型只要求改过地址。
+- **安全边界**：读工具经 `UnifiedDataLayer`（`actor=agent`）；写工具 `propose_write / propose_module` 只产出变更提案并中断循环，生成 `preview{token, changes[], warnings[]}`，用户确认后 `confirm(token, payload)` 才以 `confirmed:true` 落库。删除/修改/导入不暴露给模型。
+- **离线指令模式**：未配置模型或调用失败时，才降级到 `intent.js` 规则引擎（中文时间词、模块关键词、金额/URL 抽取），**不把模板回复伪装成 AI**。工具调用轨迹附在对应回复气泡下方。
+- **工具能力探测与防编造**：`llm.js::chat()` 请求带了 tools 却没拿到任何工具调用时标记 `toolsIgnored`，运行时学习 `toolSupport`；`testConnection()` 额外发一次带 probe 工具的请求，返回 `supported / none`。模型完全忽略工具且用户问的是数据查询/写入时，`AgentService` 返回 `toolWarning`，前端在气泡顶部渲染红色警示「下面的回答不是来自你的真实数据」，闲聊不打扰。对不支持原生 tools 但能听指令的模型，`decode()` 也接受纯文本 JSON 工具协议（`{"tool":"query_module","arguments":{...}}`），OpenAI 兼容端点与 Ollama 通用。设置页显示工具能力状态，检测到 `none` 时给出换模型建议。
+- **运行指标**：`llm.js` 把三种协议的 token 用量归一化为 `{ promptTokens, completionTokens, totalTokens, generationMs }`；Ollama 系用服务端 `eval_count / eval_duration` 得到精确纯生成 tok/s，OpenAI / Claude 用 `usage` ÷ 请求耗时得平均 tok/s。`AgentService` 跨多轮工具循环累加后返回 `metrics`，输入框右下角展示 `tok/s · tokens · 生成耗时`。离线模式与无用量时不显示，不估算、不伪造。当前为一次性返回（非流式），指标是本轮平均值。
+- **模型预设**：`agent_profiles.json` 是唯一真相，`setConfig` 不再隐式登记；`agent.profiles` 直接读取列表与 `active`，输入框左下角下拉显示已保存配置（含实际端点）、离线路口与「管理模型…」，`agent.profile.select` 一键切换。状态点与「连接失败」文字由 `agent.brainStatus` 提供（内核按配置签名缓存 30 秒，设置页与输入框共用，不重复发请求），两个下拉均为 `UI.selectMenu` 主题化组件而非原生 `<select>`。
+
+`agent.brain` / `agent.tools` / `agent.testBrain` / `agent.profiles` / `agent.profile.select` 等 RPC 提供大脑状态、工具清单、连通性测试与预设切换；配置弹窗里可直接测试连接。
+
+**本轮补充（意图 / 时间 / 动态状态 / 提醒 / 多模态 / 一致性）**
+
+- **意图边界**：system prompt 明确「加一个 / 新建 / 创建 … 模块」必须走 `propose_module`，禁止用 `propose_write` 往生活琐事里塞一条记录冒充建模块；离线 `intent.js` 的 `CREATION_OBJ_RE` 补「待办 / 事项 / 提醒」，并把 `concreteWrite` 收窄为明确的记账、收录动作，例句里有「记一下」不再一票否决。
+- **优先级自决**：枚举字段生成时带 `default`（优先级「中」、状态「待办」），`propose_write` 对空枚举自动补默认值；只有用户明确说「很急 / 紧急 / 重要 / 优先级很高」才由模型判为「高」，不再反问用户。
+- **时间不再错位**：`util.parseDateTime()` 把「明天早上9点」「后天下午3点」解析成本机本地时间戳；system prompt 给出本地时区与今天 / 明天 / 后天 00:00 的毫秒锚点，替换易误导的裸 UTC ISO。表单 `datetime-local` 空值不再偷填 `Date.now()`。早期因 UTC+8 偏移存成 17:00 的记录由 `ModuleGenerator._repairTimes()` 一次性纠正并补 `remindAt`。
+- **状态不写死**：`schema.coerce()` 遇到枚举外的新值不再报 `VALIDATION_ERROR`，而是返回 `extraOption`，由 `BaseModule` 调 `registry.extendEnumOptions()` 持久化进自定义模块 schema；新增第 7 个工具 `propose_module_schema` 让模型提案新增状态，确认后走 `generator.modify()`；模块管理页的 enum 字段也能直接编辑选项。前端 `generic.js` 按状态分栏渲染看板，动态新增的状态自动多一列。
+- **到点提醒**：新增 `core/modules/reminder.js`，`createKernel` 只装配、不自动起定时器，由 Node 宿主（Workbench）与 Demo 显式 `start()`，纯 Node 测试不残留定时器。已触发记录存 `agent_reminders.json`，不污染业务数据；`reminder` 事件经 Workbench 事件总线 → Electron IPC / SSE / DemoBackend 三通道推给前端，Electron 另发系统 `Notification`，页面内再弹一张提醒弹窗。截止时间已过且未完成的事项自动改成「已过期」。
+- **刷新与状态一致性**：`shell.js::scheduleRefresh()` 每次刷新前重新 `loadRegistry()`；`rpc.js` 对写操作统一广播 `changed`；设置页删掉自带的 `lastCheck` 缓存，只信内核 `agent.brainStatus`（补 in-flight 去重与更完整的配置签名）；`ui-core.js::toast()` 按内容去重并限制同屏 3 条。聊天正文显式声明 `user-select:text`，可框选复制。
+- **工具循环兜底**：连续 3 次完全相同的工具调用提前熔断；轮数耗尽且无最终文本时补发一次不带 tools 的收尾请求，避免本地小模型反复 `query_module` 后落到「我查了一下，但没能组织出回答」；兜底文案区分「查过但没总结」与「空回复」。
+- **图片输入**：输入框 `paste` / `drop` 读取图片并压缩成 dataURL（≤4 张），经 `agent.chat(images)` → `llm.encodeMessages()` 按 OpenAI `image_url` / Claude `image` base64 / Ollama `images` 三种协议编码；图片只随本轮请求发送，不落盘、不进对话历史。Web 模式请求体上限放宽到 12MB。
 
 ### 6.5 模块扩展
 
@@ -390,8 +420,17 @@ npm test           # 核心链路冒烟测试（4 组）
 ### 6.6 存储、备份与视觉
 
 - 模块数据与注册表：项目 `data/modules/*.json`（fs 原子写），Demo 用 `localStorage['wb_ws_*']`，测试用内存适配器；`data/` 已加入 `.gitignore`（仅保留 `.gitkeep` 占位），不进版本库。
-- 首屏「导出 JSON 备份 / 导入恢复」覆盖全部模块；每模块另有导入导出、清空示例；记账额外导出 CSV。
-- **示例数据默认关闭**：`registry.json` 的 `settings.seedSamples=false`，且每个模块记录 `seeded` 标记，因此工作台开箱为空、清空后重启不会重新注入。需要演示时由「模块管理」通过 `registry.seedSamples` / `module.seedSamples` 显式开启或手动加载；`module.clearSamples` / `module.clearAll` 清空，注入的记录统一带 `_sample:true`。用户已登记的 `data/workbench.json` 项目数据不参与任何清空操作。
+- 「设置」页统一收纳模型接入、数据备份 / 恢复、示例数据开关、清空对话与主题切换，覆盖全部模块；每模块另有导入导出、清空示例；记账额外导出 CSV。Agent 首页只保留对话与输入框，输入框底部一行工具栏承载大脑切换、工具数与运行指标，不堆叠状态条、统计卡、引导横幅与待办提示；`.chat-compose { flex:none }` 与 `.chat-scroll { min-height:120px }` 保证矮窗口下输入框不被压缩裁切。
+- **旧界面嵌入去重**：`projects` 模块以 `legacy.html?embed=1` 挂载 iframe，`is-embed` 样式隐藏内层重复的品牌、主题按钮、窗口控制（`winControls`）、存储状态与冗余标题文字，只留「搜索 + 运行状态」一条 44px 工具条；外层同时隐藏该视图的标题栏并移除说明横幅。重复元素用 `display:none` 而非删除 DOM——`app.js` 仍绑定 `#themeBtn` / `#winControls` / `#modeLabel`，删节点会抛错。单独打开 `legacy.html`（不带参数）时仍是完整的独立旧界面。
+- **侧边栏折叠**：左上角按钮切换 `body.sidebar-collapsed`（`.shell` 由 240px 收到 64px，隐藏文字/计数/徽标只留 `.mod-icon`），状态存 `localStorage['wb_sidebar_collapsed']`；窄屏 <880px 本来就是图标态，<768px 侧边栏整体隐藏时按钮随之不可见。
+- **助理身份**：`agent_identity.json` 存 `{ name, avatar, avatarColor }`，`agent.identity` / `agent.identity.set` 读写；`_detectRename()` 在对话里识别「你叫 X / 以后叫你 X / 改名叫 X」（排除「你叫什么名字」这类问句），名字注入 `systemPrompt()`，并同步到侧边栏模块名、气泡头像与 6 套内联配色（`.avatar-c1..c6`）。这是工作台配置，不是模型的长期记忆。
+- **多套模型配置（列表是唯一真相）**：`agent_profiles.json` 存 `{ active, list[] }`，每项含稳定 `custom_*` id、完整配置与实际请求端点。`setConfig` **只改当前生效的大脑与 `agent_config.json`，绝不增删列表**——旧版在这里按 `provider:model` 隐式 upsert，导致编辑 / 测试连接 / 切换配置都按新内容追加一份，删除后又会被写回来。列表只由 `saveProfile / updateProfile / removeProfile / switchProfile` 显式维护：编辑原地更新同一 id（名称随模型名同步）、删除正在使用的一份时同步把实时大脑切到新的 active（无剩余则离线）、切换只改 `active`。构造阶段仅当 `agent_profiles.json` **不存在**时迁移旧单份配置，用户主动删空后重启不会复活。`_profiles()` 做一次性规范化：清理旧版派生 id 的重复项、换成稳定 id、修复 active 指向（显式保存的配置不动，幂等）。设置页用 radio 卡片展示，输入框左下角下拉共用同一份数据。
+- **图片头像与写入权限**：`agent_identity.avatarData` 存压缩后的 `data:image/...`（≤300KB，前端 canvas 裁成 128×128 JPEG），设置页右侧为可点击上传的头像预览，气泡头像同样渲染 `<img>`；非图片数据被内核拒绝。`agent_write_mode.json` 存 `confirm | auto`，输入框工具栏的 `.perm-select` 切换；`auto` 时 `chat()` 对模型提案与离线兜底提案都直接 `confirm({token, silent:true})` 落库（`silent` 避免重复写历史），返回 `autoApplied` 供气泡标注「已自动写入」。配置编辑走 `agent.profile.get`（密钥掩码）/ `agent.profile.update`（掩码不覆盖原值、正在使用时立即应用）。
+- **自选数据目录**：`workbench.path.json`（项目根，仅存指针）由 `paths.js` 的 `defaultDataDir()` 读取，优先级 `WORKBENCH_DATA_DIR` > 用户选择 > 项目 `data/`。Node 宿主通过 `createKernel({host})` 注入 `dataDirInfo/setDataDir`，由 `system.dataDir` / `system.dataDir.set` 两个 RPC 暴露，三条传输层共用；`setDataDir` 校验绝对路径与可写性后，**只复制** `workbench.json` 与 `modules/*.json` 到新目录（不覆盖、不删源），实例仍用旧目录直到重启；浏览器 Demo 无 host，返回 `supported:false`。
+- **新建 / 编辑 / 状态检测**：设置页「配置模型」传 `isNew` 打开空白模板（`provider=openai`、密钥与模型名留空），保存走 `agent.profile.save(name, config)` 生成独立 `custom_*` 预设并立即启用；编辑传 `isEdit`，弹窗标题为「编辑模型配置」、按钮为「保存修改」，走 `agent.profile.update(id, config)` 原地写回。弹窗「测试连接」改调 `agent.testConfig`，用临时 `LLMClient` 测草稿，**不落盘、不改当前大脑、不新增配置**。设置页渲染后与输入框都异步调 `agent.brainStatus`（内核按配置签名缓存 30 秒；显式「测试连接」按钮仍走 `agent.testBrain` 强制刷新并更新缓存），圆点按 `ok` 显示绿/红/灰并附状态文字，未选中的卡片 `opacity:.58` 置灰且状态显示「未启用」。输入框额外显示红点 +「连接失败」短文案，与设置页状态一致。
+- **一句话多笔与全路径写入权限**：`intent.js` 的记账分支按 `[，,、;；]|还有|另外|再加|以及|顺便` 拆分片段、各自抽金额生成 `payloads[]`；`_buildPreview` 据此生成 `preview.batches[]`，前端渲染成多组字段，`confirm()` 按 `payloads` 批量写入。模型侧把 `proposal` 改为 `proposals[]`，一次回复里的多个写提案在自动模式逐条落库、在确认模式合并成一张多组预览卡。`_autoApplyIfNeeded()` 统一被主离线分支、**模型失败降级分支**与模型提案分支调用，修掉之前降级路径不遵守「自动写入」的漏洞。
+- **上下文边界**：每次请求携带前端 `history` 的最近 10 条（每条截断 2000 字），多轮工具结果只在本次请求内有效；刷新界面从 `agent.history` 恢复最近 60 条气泡（仅 role/content）。**没有跨会话的长期记忆**：无用户画像、偏好沉淀、摘要压缩或向量检索，系统提示词每次按当前时间、模块清单与助理名重建。对话记录本身存 `data/modules/data_agent.json`，可在设置里清空。
+- **示例数据默认关闭**：`registry.json` 的 `settings.seedSamples=false`，且每个模块记录 `seeded` 标记，因此工作台开箱为空、清空后重启不会重新注入。需要演示时由「设置 → 数据」通过 `registry.seedSamples` / `module.seedSamples` 显式开启或手动加载；`module.clearSamples` / `module.clearAll` 清空，注入的记录统一带 `_sample:true`。用户已登记的 `data/workbench.json` 项目数据不参与任何清空操作。
 - 图表全部手写内联 SVG（分组柱状图 / 环形饼图 / 折线趋势图），零外部框架、CDN、字体依赖；支出红、收入绿、货币 ¥。
 - 前端交互遵循单向调用链：`交互 → 改数据 → refreshAll() → renderSidebar / renderHead / renderView / renderStatus`，渲染函数互不调用，杜绝循环刷新。
 - 响应式：窄屏侧边栏转底部 Tab，按钮 ≥44px、输入框 16px，适配 iPhone 底部安全区。
@@ -401,11 +440,14 @@ npm test           # 核心链路冒烟测试（4 组）
 | 路径 | 职责 |
 |---|---|
 | `core/modules/*.js` · `defs/*.js` | 同构内核与 5 个模块定义（4 个首批 + 旧项目适配） |
+| `core/modules/tools.js` | 模型可调用的工作台工具定义与执行器（注册中心动态生成） |
+| `core/modules/llm.js` | 可插拔大脑：中立消息/工具协议 → OpenAI / Claude / Ollama 各协议适配 |
+| `core/modules/agent.js` | 模型驱动的多轮 AgentLoop + 写提案确认 + 离线降级 |
 | `renderer/index.html` · `shell.js` · `shell.css` | 新工作台壳层、默认 Agent 首页、动态侧边栏 |
 | `renderer/legacy.html` | 旧界面原样保留，供 projects 模块 iframe 复用 |
 | `renderer/modules/*.js` | 四个模块界面、模块管理、动态模块通用界面、SVG 组件 |
 | `renderer/demo-kernel.js` | Demo 模式在浏览器内装配完整内核 |
-| `scripts/module-test.js` | 12 组架构测试（接口 / 生命周期 / 权限 / 意图 / 生成 / 持久化 / 同构 / 数据目录 / 示例策略） |
+| `scripts/module-test.js` | 23 组架构测试（接口 / 生命周期 / 权限 / 意图 / 生成 / 持久化 / 同构 / 数据目录 / 示例策略 / 模型大脑 / 运行指标与预设 / 弹窗回调顺序 / 本地模型端点 / 工具能力探测 / 身份与多配置 / 图片头像与写入权限 / 新建配置与多笔写入 / 日志内容判级与无感刷新 / 配置编辑去重与删除不复活 / 状态缓存与主题下拉与 iframe 转发） |
 
-**iframe 桥接坑**：`renderer/legacy.html` 被工作台以 iframe 嵌入时，Electron 默认不把 preload 注入子框架，旧页面拿不到 `window.workbench` 会退化成 `demo` 模式，显示出 `demo.js` 里的 8 个模拟项目而不是真实登记的项目。修复为两层：`electron/main.js` 开启 `nodeIntegrationInSubFrames: true`；`renderer/api.js` 在检测到父页面已有真实 `WB` 时直接复用父页面实例（`invoke` / `on` / `mode` 全量代理）。两种运行形态都已实测：iframe 的 `body.dataset.mode` 为 `electron` / `web`，演示徽标隐藏，项目数为 `data/workbench.json` 里的 6 条。
+**iframe 桥接坑**：`renderer/legacy.html` 被工作台以 iframe 嵌入时，Electron 默认不把 preload 注入子框架，旧页面拿不到 `window.workbench` 会退化成 `demo` 模式，显示出 `demo.js` 里的 8 个模拟项目而不是真实登记的项目。修复为两层：`electron/main.js` 开启 `nodeIntegrationInSubFrames: true`；`renderer/api.js` 在检测到父页面已有真实 `WB` 时直接复用父页面实例（`invoke` / `on` / `mode` 全量代理）。两种运行形态都已实测：iframe 的 `body.dataset.mode` 为 `electron` / `web`，演示徽标隐藏，项目数为 `data/workbench.json` 里的真实条数。**另一个坑**：preload 注入子框架只解决了「能调用」，`webContents.send` 的事件仍然只到主框架；所以后端事件由主框架 `postMessage` 转发，嵌入态不再自行订阅（详见 1.3 无感状态更新）。
 
