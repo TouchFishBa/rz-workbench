@@ -7,9 +7,14 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FFF3DF'/%3E%3Ctext x='16' y='23' font-size='19' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%23F2683C'%3ER%3C/text%3E%3C/svg%3E">
   <script>
     // 工作台以 iframe 嵌入时，隐藏与外层 Shell 重复的品牌、主题与窗口控制按钮
-    if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('is-embed');
+    const q = new URLSearchParams(location.search);
+    if (q.has('embed')) document.documentElement.classList.add('is-embed');
+    // 首帧即套用父窗口主题，避免 iframe 加载时的浅色闪烁；后续切换由 postMessage 同步
+    const t = q.get('theme');
+    if (['light', 'dark', 'kawaii', 'wild'].includes(t)) document.documentElement.dataset.theme = t;
   </script>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="theme-skins.css?v=1">
   <style>
     /* 嵌入模式：旧页面只保留「搜索 + 运行状态」这一条工具条，业务功能完全不动 */
     .is-embed .app { grid-template-rows: 44px minmax(0, 1fr); }
@@ -161,6 +166,7 @@
   <script src="icons.js"></script>
   <script src="demo.js"></script>
   <script src="api.js"></script>
+  <script src="../core/modules/loglevel.js"></script>
   <script src="log-level.js"></script>
   <script src="app.js"></script>
 </body>

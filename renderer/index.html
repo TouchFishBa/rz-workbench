@@ -2,11 +2,13 @@
 <html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>MY DESK · 个人工作台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FFF3DF'/%3E%3Ctext x='16' y='23' font-size='19' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%23F2683C'%3ER%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=3">
-  <link rel="stylesheet" href="shell.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="shell.css?v=8">
+  <link rel="stylesheet" href="theme-skins.css?v=2">
+  <link rel="stylesheet" href="cloud-account.css">
   <style>
     /* 正文必须可选：外部样式表可能被 Chromium 缓存成旧版，这里用 !important 先兜底；
        shell.js 启动时还会再注入一次同样的规则，双保险，避免「改了源码但窗口没重载」。 */
@@ -16,12 +18,11 @@
     }
     .chat-bubble { cursor: text !important; }
     .chat-bubble button, .chat-bubble .btn { -webkit-user-select: none !important; user-select: none !important; }
-    /* 流式与复制按钮的关键样式也内联一份：即使外部 CSS 被缓存成旧版，新功能仍有基本外观 */
+    /* 用户气泡底色与全局选区高亮同色，单独给强对比；内联 !important 防旧样式缓存 */
+    .chat-msg.is-user .chat-bubble::selection,
+    .chat-msg.is-user .chat-bubble *::selection { background: var(--accent) !important; color: var(--on-accent) !important; }
+    /* 流式光标的关键样式也内联一份：即使外部 CSS 被缓存成旧版，新功能仍有基本外观 */
     .chat-stream-text { white-space: pre-wrap; word-break: break-word; }
-    .chat-copy-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
-      margin-left: 8px; padding: 0; border: 0; border-radius: 5px; background: transparent;
-      color: var(--text-3); cursor: pointer; opacity: .38; vertical-align: middle; }
-    .chat-msg:hover .chat-copy-btn { opacity: 1; }
     .chat-bubble.is-streaming .chat-stream-text::after { content: ''; display: inline-block; width: 6px; height: 13px;
       margin-left: 3px; vertical-align: -2px; border-radius: 1px; background: var(--accent);
       animation: wb-caret 1s steps(2, start) infinite; }
@@ -29,6 +30,63 @@
   </style>
 </head>
 <body>
+  <!-- 双生皮肤氛围层：仅 kawaii / wild 显示，纯装饰、不接收指针事件、不进入无障碍树 -->
+  <div class="theme-decor" aria-hidden="true">
+    <!-- 糖霜午睡：圆润小兽 / 棉花糖云 / 星星眼 / 糖珠 / 笑脸 / 糖果条纹 / 爱心 -->
+    <svg class="decor-bl" data-decor="kawaii" viewBox="0 0 220 220" fill="none">
+      <path d="M12 188c-16 0-20-22-5-29 2-18 25-23 34-9 9-18 36-16 43 2 16-7 29 7 25 20 9 9 2 20-11 20H20z" fill="#FFF8F2"/>
+      <circle cx="72" cy="84" r="22" fill="#F6A8C8"/><circle cx="148" cy="84" r="22" fill="#F6A8C8"/>
+      <circle cx="72" cy="84" r="11" fill="#FFE7C2"/><circle cx="148" cy="84" r="11" fill="#FFE7C2"/>
+      <ellipse cx="110" cy="112" rx="56" ry="50" fill="#FFE7C2"/>
+      <ellipse cx="76" cy="126" rx="13" ry="9" fill="#F6A8C8" opacity=".85"/><ellipse cx="144" cy="126" rx="13" ry="9" fill="#F6A8C8" opacity=".85"/>
+      <path d="m88 106 4 9 9 4-9 4-4 9-4-9-9-4 9-4z" fill="#8E2E55"/><path d="m132 106 4 9 9 4-9 4-4 9-4-9-9-4 9-4z" fill="#8E2E55"/>
+      <path d="M102 132q8 10 16 0" stroke="#8E2E55" stroke-width="3" stroke-linecap="round"/>
+      <path d="m186 42 4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="#A8DFD2"/>
+      <circle cx="28" cy="52" r="8" fill="#AFCFEF"/>
+      <path d="M32 150c-8-10-20-4-16 6 2 7 12 12 16 16 4-4 14-9 16-16 4-10-8-16-16-6z" fill="#F6A8C8"/>
+    </svg>
+    <svg class="decor-tr" data-decor="kawaii" viewBox="0 0 220 220" fill="none">
+      <defs><pattern id="wbCandyStripe" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="14" height="14" fill="#FFF8F2"/><rect width="6" height="14" fill="#F6A8C8"/></pattern></defs>
+      <circle cx="110" cy="110" r="88" fill="url(#wbCandyStripe)"/>
+      <circle cx="110" cy="110" r="58" fill="#FFE7C2" stroke="#F6A8C8" stroke-width="4"/>
+      <circle cx="92" cy="100" r="5" fill="#8E2E55"/><circle cx="128" cy="100" r="5" fill="#8E2E55"/>
+      <path d="M92 122q18 20 36 0" stroke="#8E2E55" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="28" cy="46" r="9" fill="#A8DFD2"/><circle cx="190" cy="52" r="7" fill="#AFCFEF"/><circle cx="182" cy="178" r="10" fill="#F6A8C8"/><circle cx="34" cy="180" r="6" fill="#FFE7C2"/>
+      <path d="M100 30 66 16v28zM120 30l34-14v28z" fill="#AFCFEF"/><circle cx="110" cy="30" r="9" fill="#F6A8C8"/>
+    </svg>
+    <svg class="decor-tl" data-decor="kawaii" viewBox="0 0 200 200" fill="none">
+      <path d="m60 40 6 16 16 6-16 6-6 16-6-16-16-6 16-6z" fill="#FFE7C2"/>
+      <path d="m140 90 4 11 11 4-11 4-4 11-4-11-11-4 11-4z" fill="#F6A8C8"/>
+      <path d="M40 130c-10-14-28-4-20 10 5 10 18 18 20 22 2-4 15-12 20-22 8-14-10-24-20-10z" fill="#F6A8C8"/>
+      <path d="M0 180q25-20 50 0t50 0 50 0 50 0" stroke="#A8DFD2" stroke-width="4"/>
+    </svg>
+    <!-- 雾林标本：侧身鹿 / 月轮 / 山脊 / 蕨叶 / 松枝 / 蹄印 / 标本标签（无正面凝视） -->
+    <svg class="decor-bl" data-decor="wild" viewBox="0 0 220 220" fill="none">
+      <circle cx="158" cy="54" r="30" fill="#D7BA7D"/>
+      <path d="M0 152 52 98 96 138 142 88 220 152Z" fill="#3E4938"/>
+      <path d="M0 178 44 140 90 170 138 128 188 164 220 142v78H0Z" fill="#1F2A20"/>
+      <path d="M0 202q40-16 80 0t60 0 80 0v18H0Z" fill="#0F1610"/>
+      <path d="M62 138c0-9 8-15 22-16h30c12 0 20 6 20 14v8h-6l-3 22h-7l-2-20H88l-2 20h-7l-3-22H62z" fill="#EEEBE4"/>
+      <path d="M112 126 122 96l10-2 2 10-8 24z" fill="#EEEBE4"/>
+      <path d="m122 96 6-8 12-2-2 9-10 5z" fill="#EEEBE4"/>
+      <path d="M128 88c-4-12-2-22 4-30M126 74c-8-8-10-16-8-24M132 70c7-8 12-14 12-22M134 60c-5-6-7-12-6-18M136 58c6-5 10-7 16-8" stroke="#EEEBE4" stroke-width="3" stroke-linecap="round"/>
+      <path d="M20 214c-3-28-1-48 4-62M22 176c-10-4-14-10-15-16 9 0 14 4 16 10M24 166c8-6 13-12 14-19-8 1-13 6-15 12M24 192c-8-3-12-8-13-14 8 1 12 5 14 10M26 186c7-5 11-10 12-16-7 1-11 5-13 10" stroke="#D7BA7D" stroke-width="2"/>
+    </svg>
+    <svg class="decor-tr" data-decor="wild" viewBox="0 0 220 220" fill="none">
+      <path d="M40 30c40 22 78 52 110 96" stroke="#D7BA7D" stroke-width="3"/>
+      <path d="M62 48l-18-12M78 60l-20-8M96 76l-20-4M114 94l-18 2M132 114l-16 8M62 52l6-20M82 66l8-18M104 84l10-16M126 104l12-12" stroke="#D7BA7D" stroke-width="2"/>
+      <path d="M158 148c-14-6-18-20-10-30 4-6 12-8 18-4 8-6 18-2 20 6 8 2 10 12 4 18-2 12-16 18-32 10z" fill="#91846F"/>
+      <path d="M152 128h28M150 138h32M154 148h26" stroke="#0F1610" stroke-width="2"/>
+      <rect x="24" y="150" width="118" height="52" stroke="#D7BA7D" stroke-width="2"/>
+      <path d="M24 168h118" stroke="#D7BA7D" stroke-width="1"/>
+      <path d="M34 160h56M34 178h84M34 190h60" stroke="#D7BA7D" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <svg class="decor-tl" data-decor="wild" viewBox="0 0 200 200" fill="none">
+      <path d="M74 96c-12 0-18 10-18 22 0 14 12 24 26 24s26-10 26-24c0-12-6-22-18-22-4 6-12 6-16 0z" fill="#D7BA7D"/>
+      <path d="M52 70c-8 0-12 6-12 14 0 8 6 14 12 14s12-6 12-14c0-8-4-14-12-14zM96 66c-8 0-12 6-12 14 0 8 6 14 12 14s12-6 12-14c0-8-4-14-12-14zM60 44c-7 0-10 5-10 12s4 12 10 12 10-5 10-12-3-12-10-12zM92 40c-7 0-10 5-10 12s4 12 10 12 10-5 10-12-3-12-10-12z" fill="#D7BA7D" opacity=".8"/>
+      <path d="M0 164q30-16 60 0t60 0 80 0M0 180q30-16 60 0t60 0 80 0M0 196q30-16 60 0t60 0 80 0" stroke="#D7BA7D" stroke-width="2"/>
+    </svg>
+  </div>
   <div class="app">
     <header class="titlebar">
       <div class="brand">
@@ -48,8 +106,9 @@
       <div class="titlebar-right">
         <span class="demo-badge" id="demoBadge" hidden>演示数据</span>
         <span class="sync-chip" id="syncChip"><span class="sync-dot"></span><span id="syncLabel">本地已保存</span></span>
+        <button class="btn btn-outline cloud-account-entry" type="button" id="cloudAccountBtn" hidden>账号</button>
         <button class="icon-btn" id="settingsBtn" title="工作台设置" aria-label="工作台设置"></button>
-        <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色" aria-label="切换主题"></button>
+        <button class="icon-btn" id="themeBtn" title="切换主题（四套皮肤）" aria-label="切换主题"></button>
         <div class="win-controls" id="winControls">
           <button data-win="minimize" aria-label="最小化">&#8722;</button>
           <button data-win="maximize" aria-label="最大化">&#9633;</button>
@@ -88,6 +147,7 @@
   <!-- ===== 同构内核：Node 与浏览器共用同一份业务逻辑（Demo 模式直接在页面内运行） ===== -->
   <script src="../core/modules/errors.js"></script>
   <script src="../core/modules/util.js"></script>
+  <script src="../core/modules/loglevel.js"></script>
   <script src="../core/modules/schema.js"></script>
   <script src="../core/modules/storage.js"></script>
   <script src="../core/modules/base.js"></script>
@@ -96,6 +156,7 @@
   <script src="../core/modules/defs/life.js"></script>
   <script src="../core/modules/defs/agent.js"></script>
   <script src="../core/modules/defs/projects.js"></script>
+  <script src="../core/modules/defs/memo.js"></script>
   <script src="../core/modules/registry.js"></script>
   <script src="../core/modules/datalayer.js"></script>
   <script src="../core/modules/intent.js"></script>
@@ -104,19 +165,37 @@
   <script src="../core/modules/reminder.js"></script>
   <script src="../core/modules/workspace.js"></script>
   <script src="../core/modules/audit.js"></script>
+  <script src="../core/modules/checkpoint.js"></script>
   <script src="../core/modules/universe.js"></script>
   <script src="../core/modules/permission.js"></script>
   <script src="../core/modules/agentops.js"></script>
+  <script src="../core/modules/deepseek-compaction.js"></script>
+  <script src="../core/modules/context-window.js"></script>
+  <script src="../core/modules/provider-balance.js"></script>
+  <script src="../core/modules/agent-metrics.js"></script>
+  <script src="../core/modules/prompt-context.js"></script>
+  <script src="../core/modules/ledger-category.js"></script>
   <script src="../core/modules/llm.js"></script>
   <script src="../core/modules/agent.js"></script>
+  <script src="../core/modules/settings.js"></script>
+  <script src="../core/modules/uibridge.js"></script>
+  <script src="../core/modules/selfmodel.js"></script>
+  <script src="../core/modules/logstore.js"></script>
+  <script src="../core/modules/cache.js"></script>
   <script src="../core/modules/rpc.js"></script>
   <script src="../core/modules/index.js"></script>
 
   <script src="icons.js"></script>
   <script src="demo.js"></script>
+  <script src="cloud-config.js"></script>
+  <script src="cloud-client.js"></script>
+  <script src="cloud-workbench.js"></script>
   <script src="api.js"></script>
   <script src="demo-kernel.js"></script>
   <script src="modules/ui-core.js"></script>
+  <script src="cloud-account.js"></script>
+  <script src="modules/engineering.js"></script>
+  <script src="modules/agent-statistics.js"></script>
   <script src="modules/agent.js"></script>
   <script src="modules/navigation.js"></script>
   <script src="modules/ledger.js"></script>
@@ -124,6 +203,8 @@
   <script src="modules/generic.js"></script>
   <script src="modules/manager.js"></script>
   <script src="modules/universe.js"></script>
+  <script src="modules/project-catalog.js"></script>
+  <script src="modules/skills.js"></script>
   <script src="modules/settings.js"></script>
   <script src="shell.js"></script>
 </body>

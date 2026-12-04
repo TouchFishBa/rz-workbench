@@ -46,6 +46,10 @@
       for (const t of (p.targets || [])) {
         if (!t || typeof t !== 'object') continue;
         if (t.type === 'file') {
+          if (actor === 'agent') {
+            const devMode = this.settings && this.settings.get('agent.devMode');
+            if (!E.isOk(devMode) || devMode.data.value !== true) return E.fail('DEV_MODE_DISABLED');
+          }
           const r = this.guard.assertWritable(t.target);
           if (!E.isOk(r)) return r;
         } else if (t.type === 'doc') {
@@ -70,9 +74,9 @@
       return [
         `当前用户：${s.userId}；当前工作区：${s.workspaceId}；根目录：${s.root}`,
         `权限等级：${this.fullAccess ? 'full（该工作区内模块与代码的最高增删改查）' : 'legacy（仅可新增并需确认）'}`,
-        '允许：读写工作区内任意相对路径的文件、创建/修改/重命名/删除/组合/查询模块。',
-        '禁止：绝对路径或盘符、.. 逃逸、跨用户 owner、跨工作区、改写审计与快照目录。',
-        '每次写自动进入事务与审计链，可用 undo / rollback 恢复。',
+        '允许：创建/修改/重命名/删除/组合/查询模块。开发者模式开启后可读写工作区内的项目文本文件。',
+        '文件路径必须为工作区内相对路径。宿主数据、控制文件、审计快照和凭据由专用服务保护。',
+        '文件变更按写入模式确认，执行时记录事务和审计，可用 undo / rollback 恢复。',
       ].join('\n');
     }
   }

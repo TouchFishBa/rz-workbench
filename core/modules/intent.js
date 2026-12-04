@@ -3,7 +3,7 @@
  * IntentEngine · 中文口语意图解析（离线规则引擎，零依赖）
  * 把「昨天花了多少钱」「今天做了什么」「把 MDN 收入导航」解析为
  *   { kind, moduleId, action, params/payload, period, answerStyle }
- * 配置外部模型时可先由 LLM 产出同结构 JSON，失败自动回退到这里。
+ * 配置外部模型时由 LLM 自主调用工具；未配置模型才走这里的固定说法。
  * ============================================================ */
 ;(function (root) {
   const NS = (root.WBCore = root.WBCore || {});
@@ -14,6 +14,9 @@
   // 掉到写数据分支，变成往生活琐事里记一条。
   const CREATION_OBJ_RE = /(记录|记一记|管理|跟踪|追踪|模块|功能|清单|台账|表|看板|本子|打卡|待办|事项|任务|todo|备忘|提醒)/i;
   const QUERY_RE = /(什么|多少|哪里|哪儿|几|吗|呢|查|看看|列出|有哪些|统计|汇总|总共|一共|是做什么|干嘛|怎么花|查一下|有没有)/;
+  // 模块自身管理：「删除 随手备忘 模块」/「把随手备忘模块删掉」两种语序都要认识
+  const ADMIN_HEAD_RE = /^(?:请|帮我|麻烦|把|将)?\s*(删除|删掉|移除|去掉|恢复|还原)\s*(?:掉|了)?\s*[「"'']?([^「」"'，。！？\s]{1,20}?)[」"'']?\s*(模块|功能|看板|台账|清单)?\s*[。！!.]?$/;
+  const ADMIN_TAIL_RE = /^(?:请|帮我|麻烦|把|将)\s*[「"'']?([^「」"'，。！？\s]{1,20}?)[」"'']?\s*(模块|功能|看板|台账|清单)?\s*(删除|删掉|移除|去掉|恢复|还原)\s*(?:掉|了)?\s*[。！!.]?$/;
 
   const PREFIX_RE = /^(好的|那|然后|请|麻烦|帮我|我想|我要|给我|能不能|可以|记得|记一下|记一笔|记录一下|记录|新增|添加|加一个|加个|收录|收入|收藏|把|将|把那个|来一条)\s*/;
   const CATEGORY_RULES = [
@@ -92,6 +95,39 @@
   class IntentEngine {
     constructor(registry) { this.registry = registry; }
 
+    /** 「删除/恢复 X 模块」：离线兜底也要认识自己的身体；名称容错匹配注册表 */
+    _parseModuleAdmin(s) {
+      let verb = '', target = '', word = '';
+      const head = s.match(ADMIN_HEAD_RE);
+      if (head) { verb = head[1]; target = head[2]; word = head[3] || ''; }
+      else {
+        const tail = s.match(ADMIN_TAIL_RE);
+        if (!tail) return null;
+        target = tail[1]; word = tail[2] || ''; verb = tail[3];
+      }
+      // 缓存 / 日志 / 记录不是模块，交给别的分支或模型处理
+      if (/缓存|日志|记录|数据|历史|对话|聊天/.test(target)) return null;
+      const mod = this._findModuleByName(target, !!word);
+      if (!mod) return null;
+      const action = /恢复|还原/.test(verb) ? 'restore' : 'delete';
+      return {
+        kind: 'module-admin', moduleId: mod.id, action, confidence: 0.9,
+        target: mod.metadata.name,
+        explain: `识别为「${action === 'delete' ? '删除' : '恢复'}模块：${mod.metadata.name}」`,
+      };
+    }
+
+    _findModuleByName(text, loose) {
+      const s = U.str(text).replace(/模块$/, '').trim();
+      if (!s) return null;
+      const mods = [...this.registry.modules.values()].filter((m) => m.id !== 'agent');
+      const exact = mods.find((m) => m.metadata.name === s || m.id === s);
+      if (exact) return exact;
+      if (!loose) return null;
+      const cand = mods.filter((m) => m.metadata.name.includes(s) || s.includes(m.metadata.name));
+      return cand.length === 1 ? cand[0] : null;
+    }
+
     /** 找到第一个可修改的自定义模块状态枚举（离线兜底用） */
     _findEnumModule() {
       for (const m of this.registry.modules.values()) {
@@ -128,6 +164,10 @@
           reply: `我是你的私人助理，工作台里 ${names} 这些模块的数据我都能查，也能帮你记上几笔。想试一句「今天做了什么」吗？`,
         });
       }
+
+      // ---- 模块自身管理：删除 / 恢复（早于创建分支：「帮我删除X模块」也含「帮我」） ----
+      const admin = this._parseModuleAdmin(s);
+      if (admin) return empty(admin);
 
       // ---- 自然语言创建新模块（必须早于写数据分支） ----
       const wantsCreate = CREATION_RE.test(s) && CREATION_OBJ_RE.test(s);

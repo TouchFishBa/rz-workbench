@@ -23,9 +23,9 @@ async function run() {
 
   // ---- 1. 注册中心与统一接口 ----
   const desc = k1.registry.describeAll();
-  assert.equal(desc.total, 5);
-  assert.equal(desc.enabled, 5);
-  assert.deepEqual(desc.modules.map((m) => m.metadata.id).sort(), ['agent', 'ledger', 'life', 'navigation', 'projects']);
+  assert.equal(desc.total, 6);
+  assert.equal(desc.enabled, 6);
+  assert.deepEqual(desc.modules.map((m) => m.metadata.id).sort(), ['agent', 'ledger', 'life', 'memo', 'navigation', 'projects']);
   for (const m of desc.modules) {
     assert.ok(m.metadata.id && m.metadata.name && m.metadata.description && m.metadata.version, 'metadata 完整');
     assert.ok(Array.isArray(m.metadata.capabilities) && m.metadata.capabilities.length, '能力列表非空');
@@ -93,7 +93,7 @@ async function run() {
   const gen = k2.generator.generate('我想记录待办事项');
   assert.ok(gen.success, '自然语言生成模块');
   const customId = gen.data.definition.metadata.id;
-  assert.equal(k2.registry.describeAll().total, 6);
+  assert.equal(k2.registry.describeAll().total, 7);
   assert.ok(k2.registry.invoke(customId, 'query', {}, { actor: 'user' }).data.items.length === 3, '新模块自带示例数据');
   assert.ok(k2.registry.invoke(customId, 'mutate', { action: 'create', payload: { title: '买牛奶', status: '待办', tags: [] } }, { actor: 'user' }).success, '新模块立即具备写能力');
   const upgraded = await WBCore.RPC.handle(k2, 'module.upgrade', { moduleId: customId });
@@ -118,7 +118,7 @@ async function run() {
   k2.registry.setPermissions('ledger', { agentWrite: true });
   assert.equal(k2.registry.uninstall('navigation').error.code, 'MODULE_BUILTIN_LOCKED', '内置模块不可卸载');
   assert.ok(k2.registry.uninstall(customId, { purge: true }).success, '自定义模块可卸载');
-  assert.equal(k2.registry.describeAll().total, 5);
+  assert.equal(k2.registry.describeAll().total, 6);
   ok('生命周期：注册 / 启用 / 停用 / 升级 / 卸载 / 内置保护 + 权限裁决');
 
   // ---- 6. Agent 中枢 ----
@@ -177,14 +177,14 @@ async function run() {
   k4.registry.invoke('life', 'mutate', { action: 'create', payload: { title: '持久化事件', location: '家', participants: [], description: 'x', tags: [] } }, { actor: 'user' });
   k4.generator.generate('新建一个读书记录模块');
   const k5 = createKernel({ adapter: new WBCore.Storage.FsAdapter(dir), seedSamples: true });
-  assert.equal(k5.registry.describeAll().total, 6, '自定义模块重启后恢复');
+  assert.equal(k5.registry.describeAll().total, 7, '自定义模块重启后恢复');
   assert.ok(k5.registry.invoke('life', 'query', { search: '持久化事件' }, { actor: 'user' }).data.total === 1, '记录重启后恢复');
   ok('数据持久化：模块注册表与业务数据重启可恢复');
 
   // ---- 9. Workbench 集成与旧项目适配器 ----
-  const wb = new Workbench({ dataFile: path.join(tmp, 'data', 'workbench.json') });
+  const wb = new Workbench({ dataFile: path.join(tmp, 'data', 'workbench.json'), controlRoot: path.join(tmp, 'control') });
   const list = await wb.rpc('registry.list');
-  assert.ok(list.success && list.data.total === 5, 'Workbench.rpc 可用');
+  assert.ok(list.success && list.data.total === 6, 'Workbench.rpc 可用');
   const pj = await wb.rpc('module.query', { moduleId: 'projects', params: {} });
   assert.ok(pj.success && Array.isArray(pj.data.items), '旧项目能力接入统一接口');
   const schemaR = await wb.rpc('module.schema', { moduleId: 'projects' });
@@ -199,17 +199,18 @@ async function run() {
   };
   sandbox.globalThis = sandbox; sandbox.window = sandbox;
   vm.createContext(sandbox);
-  const order = ['errors', 'util', 'schema', 'storage', 'base',
-    'defs/navigation', 'defs/ledger', 'defs/life', 'defs/agent', 'defs/projects',
+  const order = ['errors', 'util', 'loglevel', 'schema', 'storage', 'base',
+    'defs/navigation', 'defs/ledger', 'defs/life', 'defs/agent', 'defs/projects', 'defs/memo',
     'registry', 'datalayer', 'intent', 'modulegen', 'tools', 'reminder',
-    'workspace', 'audit', 'universe', 'permission', 'agentops', 'llm', 'agent', 'rpc', 'index'];
+    'workspace', 'audit', 'universe', 'permission', 'agentops', 'deepseek-compaction', 'context-window', 'provider-balance', 'agent-metrics', 'prompt-context', 'ledger-category', 'llm', 'agent',
+    'settings', 'uibridge', 'selfmodel', 'logstore', 'cache', 'rpc', 'index'];
   for (const f of order) {
     const p = path.join(__dirname, '..', 'core', 'modules', f + '.js');
     vm.runInContext(fs.readFileSync(p, 'utf8'), sandbox, { filename: p });
   }
   assert.equal(typeof sandbox.WBCore.createKernel, 'function', 'UMD 装配');
   const k6 = sandbox.WBCore.createKernel({ adapter: new sandbox.WBCore.Storage.MemoryAdapter(), seedSamples: true });
-  assert.equal(k6.manifest.total, 5);
+  assert.equal(k6.manifest.total, 6);
   const a7 = await sandbox.WBCore.RPC.handle(k6, 'agent.chat', { message: '今天做了什么', useLLM: false });
   assert.ok(a7.success && a7.data.reply.includes('晨跑'), '浏览器内核与 Node 行为一致');
   ok('三端同构：UMD 脚本在浏览器式环境加载并跑通完整链路');
@@ -236,7 +237,7 @@ async function run() {
   fs.writeFileSync(resolved, JSON.stringify({ version: 2, projects: [], categories: [], settings: {} }));
   paths.resolveDataFile([legacy]);
   assert.equal(JSON.parse(fs.readFileSync(resolved, 'utf8')).version, 2, '目标已存在时不覆盖');
-  const wb2 = new Workbench();
+  const wb2 = new Workbench({ controlRoot: path.join(tmp, 'control') });
   assert.equal(wb2.dataFile, path.join(newDir, 'workbench.json'), 'Workbench 使用新数据文件');
   assert.equal(wb2.modulesDir, path.join(newDir, 'modules'), '模块数据跟随数据目录');
   wb2.shutdown();
@@ -273,9 +274,9 @@ async function run() {
   const Tools = WBCore.Tools;
   const toolCtx = { registry: k13.registry, datalayer: k13.datalayer, generator: k13.generator };
   const toolDefs = Tools.definitions(k13.registry);
-  assert.equal(toolDefs.length, 7, '7 个标准工具（含修改模块状态枚举）');
+  assert.equal(toolDefs.length, 12, '12 个基础工具，包含对话原文检索');
   assert.deepEqual(toolDefs.map((d) => d.name),
-    ['list_modules', 'get_schema', 'query_module', 'search_workbench', 'propose_write', 'propose_module', 'propose_module_schema']);
+    ['list_modules', 'get_schema', 'query_module', 'search_workbench', 'search_chat_history', 'propose_change', 'propose_module', 'settings', 'ui_command', 'inspect_self', 'query_logs', 'cache']);
   assert.ok(toolDefs.find((d) => d.name === 'query_module').parameters.properties.module_id.enum.includes('navigation'));
   const newMod13 = k13.generator.generate('新建一个读书记录模块');
   const defsAfter = Tools.definitions(k13.registry);
@@ -353,14 +354,17 @@ async function run() {
 
   k13.agent.llm = new MockBrain([{ ok: false, code: 'LLM_ERROR', error: '连接超时' }]);
   const rFallback = await k13.agent.chat({ message: '今天做了什么' });
-  assert.equal(rFallback.mode, 'offline', '模型失败如实降级');
-  assert.ok(rFallback.fallback && rFallback.notice, '降级有明确提示，不伪装成 AI');
+  assert.equal(rFallback.mode, 'model', '失败仍如实标记为模型通道');
+  assert.ok(rFallback.fallback && rFallback.notice, '失败有明确提示，不伪装成 AI');
+  assert.ok(rFallback.reply.includes('连接失败') && rFallback.reply.includes('连接超时'), '直接提醒连接失败，不套离线解析');
+  assert.equal(rFallback.suggestCreate, false, '失败不误导去创建模块');
+  assert.equal(rFallback.preview, null, '失败不产生任何变更预览');
 
   const brainRpc = await WBCore.RPC.handle(k13, 'agent.brain', {});
-  assert.ok(brainRpc.success && brainRpc.data.toolCount === 26, 'agent.brain（7 原工具 + 19 模块宇宙/身份工具）');
+  assert.ok(brainRpc.success && brainRpc.data.toolCount === 15, 'agent.brain（广播 15 个，文件工具默认隐藏）');
   const toolsRpc = await WBCore.RPC.handle(k13, 'agent.tools', {});
-  assert.ok(toolsRpc.success && toolsRpc.data.tools.length === 26, 'agent.tools');
-  ok('模型即大脑：工具层 / 三协议适配 / 多轮 AgentLoop / 写提案确认 / 失败降级');
+  assert.ok(toolsRpc.success && toolsRpc.data.tools.length === 15, 'agent.tools');
+  ok('模型即大脑：工具层 / 三协议适配 / 多轮 AgentLoop / 写提案确认 / 失败直报');
 
   // ---- 14. 运行指标与模型预设（输入框工具栏的数据来源）----
   const k14 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
@@ -493,6 +497,49 @@ async function run() {
   } finally { srv17.close(); }
   ok('工具能力探测：忽略 tools 的模型不伪装成查过数据 / 文本 JSON 协议 / 闲聊不打扰');
 
+  // ---- 17b. 上下文超窗：压缩早期消息后只重试一次 ----
+  const http17b = require('node:http');
+  let alwaysOverflow = false;
+  const srv17b = http17b.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (alwaysOverflow || (body.includes('HISTMARK') && !body.includes('compaction engine'))) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 400, message: 'request (9105 tokens) exceeds the available context size (8192 tokens), try increasing it', type: 'exceed_context_size_error', n_prompt_tokens: 9105, n_ctx: 8192 } }));
+      } else {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '精简后回答' } }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } }));
+      }
+    });
+  });
+  await new Promise((r) => srv17b.listen(0, '127.0.0.1', r));
+  try {
+    const url17b = `http://127.0.0.1:${srv17b.address().port}`;
+    const k17b = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false });
+    k17b.agent.setConfig({ provider: 'llamacpp', serviceUrl: url17b, model: '', maxTokens: 32 });
+    const conn = await k17b.agent.testBrain();
+    assert.ok(conn.ok, '小 prompt 测试连接成功（模型其实连通）');
+    for (const [index, row] of [
+      { role: 'user', content: 'HISTMARK'.repeat(80) }, { role: 'assistant', content: '旧回复'.repeat(30) },
+      { role: 'user', content: '最近的问题' }, { role: 'assistant', content: '最近的回复' },
+    ].entries()) k17b.registry.invoke('agent', 'mutate', { action: 'create', payload: { ...row, occurredAt: index + 1 } }, { actor: 'system' });
+    const ov = await k17b.agent.chat({ message: '删除 随手备忘 模块', history: [{ role: 'user', content: 'HISTMARK'.repeat(40) }, { role: 'assistant', content: 'HISTMARK'.repeat(40) }] });
+    assert.equal(ov.fallback, null, ov.reply);
+    assert.equal(ov.reply, '精简后回答', '超窗自动压缩后重试成功');
+    assert.ok(ov.metrics.compaction.after < ov.metrics.compaction.before, '报告压缩前后');
+    assert.ok(k17b.agent.history().some(row => row.content.includes('HISTMARK')), '原始历史保留');
+    alwaysOverflow = true;
+    const ov2 = await k17b.agent.chat({ message: 'hi', history: [{ role: 'user', content: 'HISTMARK' }] });
+    assert.ok(ov2.fallback && ov2.reply.includes('上下文窗口不足'), '仍超窗报窗口不足');
+    assert.ok(ov2.reply.includes('8192') && !ov2.reply.includes('连接失败'), '给出窗口数值且不误报连接失败');
+    assert.ok(k17b.adapter.get('agent_context_checkpoint'));
+    assert.equal(k17b.agent.rollbackTo(ov.ckptId).success, true);
+    assert.equal(k17b.adapter.get('agent_context_checkpoint'), null, '回撤废弃摘要');
+    k17b.destroy();
+  } finally { srv17b.close(); }
+  ok('上下文超窗：真实 400 归一 / 小 prompt 连通 / 压缩旧历史后重试');
+
   // ---- 18. 助理身份与多套模型配置 ----
   const k18 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: true });
   assert.equal(k18.agent.identity().name, '小秘', '默认助理名');
@@ -606,17 +653,38 @@ async function run() {
     const oldDir = path.join(tmp19, 'data');
     fs.mkdirSync(oldDir, { recursive: true });
     fs.writeFileSync(path.join(oldDir, 'workbench.json'), JSON.stringify({ version: 1, projects: [], categories: [], settings: {} }));
-    const wb19 = new Workbench({ dataFile: path.join(oldDir, 'workbench.json'), modulesDir: path.join(oldDir, 'modules'), migrateFrom: [] });
+    const controlRoot19 = path.join(tmp19, 'control');
+    const wb19 = new Workbench({ dataFile: path.join(oldDir, 'workbench.json'), modulesDir: path.join(oldDir, 'modules'), controlRoot: controlRoot19 });
     const info19 = await wb19.rpc('system.dataDir');
     assert.equal(info19.data.supported, true, 'Node 宿主暴露数据目录能力');
     assert.equal(info19.data.currentDir, oldDir);
+    assert.ok(wb19.kernel.settings.set('agent.devMode', true).success);
+    wb19.kernel.agent.setWriteMode('auto');
+    const checkpoint19 = wb19.kernel.checkpoint.capture('before directory change');
     const target19 = path.join(tmp19, 'newdata');
     const set19 = await wb19.rpc('system.dataDir.set', { dir: target19 });
     assert.ok(set19.data.copied >= 1, '已有数据复制到新目录');
     assert.ok(fs.existsSync(path.join(target19, 'workbench.json')), '新目录含数据文件');
     assert.ok(fs.existsSync(path.join(oldDir, 'workbench.json')), '旧目录保留为备份');
     assert.equal(set19.data.pending, true, '提示重启后生效');
-    wb19.shutdown();
+    const moved19 = new Workbench({ dataFile: path.join(target19, 'workbench.json'), controlRoot: controlRoot19 });
+    try {
+      assert.equal(moved19.kernel.settings.get('agent.devMode').data.value, true);
+      assert.equal(moved19.kernel.agent.writeMode(), 'auto');
+      assert.equal(moved19.kernel.checkpoint.list()[0].id, checkpoint19);
+      assert.equal(moved19.kernel.audit.verifyChain().success, true);
+    } finally { await moved19.shutdown(); }
+    const existing19 = path.join(tmp19, 'existing');
+    fs.mkdirSync(existing19);
+    fs.writeFileSync(path.join(existing19, 'workbench.json'), JSON.stringify({ version: 1, projects: [], categories: [], settings: {} }));
+    assert.ok((await wb19.rpc('system.dataDir.set', { dir: existing19 })).success);
+    const existingHost19 = new Workbench({ dataFile: path.join(existing19, 'workbench.json'), controlRoot: controlRoot19 });
+    try {
+      assert.equal(existingHost19.kernel.settings.get('agent.devMode').data.value, false, '已有数据目录沿用自己的授权');
+      assert.equal(existingHost19.kernel.agent.writeMode(), 'confirm');
+      assert.deepEqual(existingHost19.kernel.checkpoint.list(), []);
+    } finally { await existingHost19.shutdown(); }
+    await wb19.shutdown();
   } finally {
     if (backup19 !== null) fs.writeFileSync(cfgFile19, backup19, 'utf8');
     else if (fs.existsSync(cfgFile19)) fs.unlinkSync(cfgFile19);
@@ -633,16 +701,17 @@ async function run() {
   assert.equal(multi.needsConfirm, false, '自动模式不弹确认');
   assert.equal(count20(), 2);
 
-  // 模型调用失败走降级分支时，写入权限仍生效
+  // 模型调用失败：直接提醒，不静默套离线解析偷偷写数据
   k20.agent.llm = {
     config: { maxToolRounds: 6 }, isConfigured: () => true,
     describe: () => ({ provider: 'openai', providerLabel: 'Mock', configured: true, model: 'm', toolCalling: true, maxToolRounds: 6, toolSupport: 'supported' }),
     async chat() { return { ok: false, code: 'LLM_ERROR', error: 'fetch failed' }; },
   };
   const fallback = await k20.agent.chat({ message: '记一笔晚饭 20 元' });
-  assert.ok(fallback.fallback && fallback.autoApplied, '降级路径也自动写入');
-  assert.equal(fallback.needsConfirm, false, '降级路径不再弹确认卡');
-  assert.equal(count20(), 3);
+  assert.ok(fallback.fallback && fallback.notice, '失败有明确提示');
+  assert.ok(!fallback.autoApplied, '失败路径不写数据');
+  assert.equal(fallback.needsConfirm, false, '失败路径不弹确认卡');
+  assert.equal(count20(), 2, '连接失败不落库');
 
   // 模型一次返回两个写提案：自动模式逐条落库，确认模式合并成一张多组预览卡
   k20.agent.llm = {
@@ -655,7 +724,7 @@ async function run() {
   };
   const twoAuto = await k20.agent.chat({ message: '记两笔' });
   assert.equal(twoAuto.autoAppliedCount, 2, '两个提案都自动写入');
-  assert.equal(count20(), 5);
+  assert.equal(count20(), 4);
   await WBCore.RPC.handle(k20, 'agent.writeMode.set', { mode: 'confirm' });
   const twoConfirm = await k20.agent.chat({ message: '记两笔' });
   assert.ok(twoConfirm.needsConfirm && twoConfirm.preview.batches.length === 2, '确认模式合并为 2 组预览');
@@ -671,7 +740,7 @@ async function run() {
   assert.equal(created20.list.length, before20 + 1, '新建配置新增一项');
   assert.ok(created20.list.some((x) => x.id.startsWith('custom_')), '新配置有独立 id');
   assert.equal(k20b.agent.brain().model, 'm2', '新配置立即启用');
-  ok('新建配置 / 一句话多笔 / 降级与多提案路径均遵守自动写入');
+  ok('新建配置 / 一句话多笔 / 失败不写库 / 多提案路径均遵守自动写入');
 
   // ---- 21. 日志按内容判级 / 启动项目不整页刷新、不置顶 ----
   const LL = require('../renderer/log-level.js');
@@ -809,7 +878,7 @@ async function run() {
   assert.ok(/UI\.selectMenu\(/.test(agentSrc23), '输入框改用自定义下拉');
   assert.ok(!/<select[^>]*id="brainSelect"|<select[^>]*id="writeModeSelect"/.test(agentSrc23), '不再有原生蓝色下拉');
   assert.ok(/agent\.brainStatus/.test(agentSrc23) && /compose-status/.test(agentSrc23), '输入框读取并显示真实连接状态');
-  assert.ok(/profileOptions\(profiles, brain\)/.test(agentSrc23) && /activeHit \? activeHit\.id/.test(agentSrc23), '下拉读取已保存配置与 active');
+  assert.ok(/profileOptions\(profiles, brain, cloudMode\)/.test(agentSrc23) && /activeHit \? activeHit\.id/.test(agentSrc23), '下拉读取已保存配置与 active');
   assert.ok(/\.wb-select-menu/.test(cssSrc23) && /\.wb-select-option\[aria-selected/.test(cssSrc23), '下拉有主题化菜单样式');
   assert.ok(/forwardLegacyEvent/.test(shellSrc23) && /postMessage\(\{ __wbEvent: evt \}/.test(shellSrc23), '外壳把后端事件转发进 iframe');
   assert.ok(/__wbEvent/.test(appSrc23) && /refreshSnapshotSilently/.test(appSrc23), '内嵌页走转发通道并静默重取快照');
@@ -978,7 +1047,9 @@ async function run() {
     assert.ok(chat25.success, '流式 RPC 仍返回完整 reply 供最终覆盖');
     assert.ok(ev25.length >= 2, 'chat-stream 增量事件被推送');
     assert.ok(ev25.every((e) => e.turnId === 'turn-25'), '事件带 turnId，多轮不串台');
-    assert.ok(ev25.every((e) => e.phase === 'delta'), '文本轮只推 delta');
+    assert.ok(ev25.every((e) => ['delta', 'metrics'].includes(e.phase)), '文本轮只推文本与统计');
+    assert.ok(ev25.some(e => e.phase === 'metrics' && e.metrics?.estimated && e.metrics?.contextTokens > 0));
+    assert.equal(chat25.data.metrics.completionTokens, 8, '最终使用供应商用量');
     let ev25b = 0;
     const k25b = createKernel({
       adapter: new WBCore.Storage.MemoryAdapter(), seedSamples: false,
@@ -992,6 +1063,7 @@ async function run() {
       universe: k25.universe, audit: k25.audit, permission: k25.permission,
       guard: k25.guard, agent: k25.agent, actor: 'agent',
     };
+    k25.agent.setWriteMode('auto');
     const id25 = WBCore.Tools.execute('set_agent_identity', { name: '小爱同学' }, ctx25);
     assert.ok(id25.success, '模型有工具可真正修改助理身份');
     assert.equal(k25.agent.identity().name, '小爱同学', '改名写入持久化配置');
@@ -999,12 +1071,121 @@ async function run() {
   } finally { srv25.close(); }
 
   const read25 = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-  assert.ok(/ensureTextSelection/.test(read25('renderer/shell.js')), '运行时注入文本选择样式，绕过旧 CSS 缓存');
-  assert.ok(/user-select: text !important/.test(read25('renderer/index.html')), 'HTML 内联样式兜底');
-  assert.ok(/chat-copy-btn/.test(read25('renderer/modules/agent.js')), '助手回复提供一键复制');
-  assert.ok(/appendDelta/.test(read25('renderer/modules/agent.js')), '聊天页局部增量渲染而非整页重绘');
+  const chat25 = read25('renderer/modules/agent.js');
+  const css25 = read25('renderer/shell.css');
+  const html25 = read25('renderer/index.html');
+  const core25 = read25('renderer/shell.js');
+  assert.ok(/ensureTextSelection/.test(core25), '运行时注入文本选择样式，绕过旧 CSS 缓存');
+  assert.ok(/user-select: text !important/.test(html25), 'HTML 内联样式兜底');
+  assert.ok(!/chat-copy-btn|data-copy|copyText/.test(chat25), '助手回复的一键复制按钮已移除');
+  assert.ok(!/chat-copy-btn/.test(css25) && !/chat-copy-btn/.test(html25), '样式表里也没有复制按钮残留');
+  assert.ok(/chat-msg\.is-user \.chat-bubble[^{]*::selection/.test(css25), '用户消息选区换成强对比高亮');
+  assert.ok(/chat-msg\.is-user \.chat-bubble::selection/.test(core25)
+    && /chat-msg\.is-user \.chat-bubble::selection/.test(html25), '选区高亮同样写入内联与运行时兜底');
+  assert.ok(/setProperty\('user-select', 'text', 'important'\)/.test(chat25), '渲染时强制所有气泡正文可选中');
+  assert.ok(/appendDelta/.test(chat25), '聊天页局部增量渲染而非整页重绘');
   assert.ok(/'chat-stream'/.test(read25('renderer/api.js')), 'Web 端订阅流式事件');
-  ok('流式输出 / 工具轮抑制 / 不支持时自动降级 / 事件通道 / 改名工具 / 文字可选与一键复制');
+  ok('流式输出 / 工具轮抑制 / 不支持时自动降级 / 事件通道 / 改名工具 / 用户消息可框选 / 已移除一键复制');
+
+  // ---- 26. 双生皮肤 / 四主题下拉 / 视觉规范交付 ----
+  const skins26 = read25('renderer/theme-skins.css');
+  const html26 = read25('renderer/index.html');
+  const set26 = read25('renderer/modules/settings.js');
+  const shell26 = read25('renderer/shell.js');
+  const coreSet26 = read25('core/modules/settings.js');
+  const bridge26 = read25('core/modules/uibridge.js');
+  const store26 = read25('core/store.js');
+  const spec26 = read25('brand/theme-showcase.html');
+  assert.ok(/\[data-theme="kawaii"\]/.test(skins26) && /\[data-theme="wild"\]/.test(skins26), '两套皮肤选择器齐全');
+  assert.ok(/--skin-grad/.test(skins26) && /--skin-6/.test(skins26), '皮肤有独立色板与渐变 token');
+  assert.ok(/theme-skins\.css/.test(html26) && /theme-decor/.test(html26), '入口加载皮肤样式与装饰层');
+  assert.ok(/data-decor="kawaii"/.test(html26) && /data-decor="wild"/.test(html26), '装饰层含两套主题的主视觉与辅助元素');
+  assert.ok(/themeSelectHost/.test(set26) && /UI\.selectMenu/.test(set26) && !/id="setTheme"/.test(set26), '设置页主题按钮已改为下拉');
+  assert.ok(/setTheme/.test(shell26) && /'light', 'dark', 'kawaii', 'wild'/.test(shell26), '渲染层支持四主题并提供 setTheme');
+  assert.ok(/options: \['light', 'dark', 'kawaii', 'wild'\]/.test(coreSet26), '配置服务白名单扩展到四主题');
+  assert.ok(/const THEMES = \['light', 'dark', 'kawaii', 'wild'\]/.test(bridge26), '命令通道校验四主题');
+  assert.ok(/\['light', 'dark', 'kawaii', 'wild'\]/.test(store26), '宿主设置持久化接受皮肤主题');
+  assert.ok(/\.wb-select-option\[data-value="kawaii"\]/.test(skins26) && /\[data-theme="wild"\] \.wb-select-option/.test(skins26), '下拉菜单与主题色标随皮肤变形');
+  assert.ok(/theme-strip/.test(skins26) && /theme-strip-swatches/.test(set26), '设置页主题预览条与色板');
+  assert.equal((spec26.match(/class="el"/g) || []).length, 16, '规范页两套主题各 8 个独立设计元素');
+  assert.ok(/色彩规范/.test(spec26) && /元素组合示意/.test(spec26) && /排版建议/.test(spec26) && /背景纹理样张/.test(spec26), '规范页含色彩 / 元素 / 排版 / 纹理四部分');
+  assert.ok(!/兽瞳|竖瞳/.test(spec26) && /侧身鹿/.test(spec26), '雾林主视觉改为侧身鹿，移除凝视的眼睛');
+  assert.ok(/雾林标本/.test(set26) && !/荒野之瞳/.test(set26), '设置页主题名已同步');
+  assert.ok(/雾林标本/.test(shell26) && /侧身鹿/.test(html26), '主题标签与装饰层插画同步');
+  ok('双生皮肤 / 四主题下拉 / 雾林标本 v2 视觉规范交付');
+
+  // ---- 27. 账目图表：柱顶金额 / 移除折线趋势 ----
+  const ui27 = read25('renderer/modules/ui-core.js');
+  const led27 = read25('renderer/modules/ledger.js');
+  const css27 = read25('renderer/shell.css');
+  assert.ok(/compactAmount/.test(ui27) && /class="chart-value"/.test(ui27), '柱状图每根非零柱顶渲染金额');
+  assert.ok(/both \? 17 : 6/.test(ui27), '双柱分组时收入标签上移一行避免重叠');
+  assert.ok(!/id="chartLine"|charts\.line|结余变化趋势/.test(led27), '折线图面板与渲染调用已移除');
+  assert.ok(!/function chartLine|line: chartLine/.test(ui27), '折线图组件与导出已移除');
+  assert.ok(/\.chart-value/.test(css27), '柱顶金额有主题化样式');
+  ok('账目图表：柱顶金额 / 移除折线趋势');
+
+  // ---- 28. 双环形饼图 / 遗留项目页主题同步 ----
+  const ui28 = read25('renderer/modules/ui-core.js');
+  const led28 = read25('renderer/modules/ledger.js');
+  const gen28 = read25('renderer/modules/generic.js');
+  const legacy28 = read25('renderer/legacy.html');
+  const shell28 = read25('renderer/shell.js');
+  const app28 = read25('renderer/app.js');
+  const skins28 = read25('renderer/theme-skins.css');
+  const css28 = read25('renderer/shell.css');
+  assert.ok(/PIE_INCOME/.test(ui28) && /donut\('income'/.test(ui28) && /donut\('expense'/.test(ui28), '饼图同时展示收入与支出分类');
+  assert.equal((ui28.match(/const W = 640, H = 232/g) || []).length, 2, '柱状图与双环形图共用 640×232 视口');
+  assert.ok(/收支分类 · 环形图/.test(led28), '图表面板标题已更新');
+  assert.ok(/\.chart-box\.panel \{ display: flex/.test(css28) && /\.chart-box \.panel-body \{ flex: 1/.test(css28) && /margin-top: auto/.test(css28), '两栏面板拉伸、图例贴底对齐');
+  assert.ok(/theme-skins\.css/.test(legacy28) && /q.get\('theme'\)/.test(legacy28), '遗留页引入皮肤样式并读取首帧主题');
+  assert.ok(/theme=\$\{encodeURIComponent\(theme\)\}/.test(gen28), 'iframe 传递当前皮肤');
+  assert.ok(/function forwardTheme/.test(shell28) && /__wbThemeRequest/.test(shell28), '主应用主动下发并响应主题请求');
+  assert.ok(/__wbTheme/.test(app28) && /applyTheme\(IS_EMBEDDED\)/.test(app28), '嵌入态同步主题且不写自己的偏好');
+  assert.ok(/--console-bg/.test(skins28) && /\.project-row/.test(skins28), '项目卡片与日志控制台跟随皮肤');
+  ok('双环形饼图 / 遗留项目页主题同步');
+
+  // ---- 29. 退出清理 / 可爱皮肤卡片横条 ----
+  const pm29 = read25('core/processes.js');
+  const idx29 = read25('core/index.js');
+  const main29 = read25('electron/main.js');
+  const srv29 = read25('server.js');
+  const skin29 = read25('renderer/theme-skins.css');
+  assert.ok(/drain\(/.test(pm29) && /killAllSync\(/.test(pm29), '进程管理器支持等待退出与同步兜底');
+  assert.ok(/return this\.drain\(\)/.test(pm29), 'stopAll 返回等待 Promise');
+  assert.ok(/async shutdown\(\)/.test(idx29) && /await this\.pm\.stopAll\(\)/.test(idx29), '门面 shutdown 等待进程树结束');
+  assert.ok(/e\.preventDefault\(\)/.test(main29) && /quitting/.test(main29), 'Electron 退出前先阻止退出、等待清理');
+  assert.ok(/process\.on\('exit'/.test(main29), 'Electron 有退出同步兜底');
+  assert.ok(/Promise\.resolve\(wb\.shutdown\(\)\)/.test(srv29), 'Web 服务退出同样等待清理');
+  assert.ok(/\[data-theme="kawaii"\] \.project-row::before \{ display: none/.test(skin29), '可爱主题隐藏工业状态横条');
+  ok('退出清理 / 可爱皮肤卡片横条');
+
+  // ---- 30. 模块宇宙管理页 · RPC 信封契约 ----
+  const shell30 = read25('renderer/shell.js');
+  const uni30 = read25('renderer/modules/universe.js');
+  assert.ok(/typeof r\.success !== 'boolean'/.test(shell30) && /return r\.data/.test(shell30), '外壳 rpc 校验信封且只返回 data');
+  assert.ok(!/!r\.success/.test(uni30) && !/r\.data/.test(uni30), '管理页不再对 data 二次解包');
+  assert.ok(/return await ctx\.rpc\('universe\.call'/.test(uni30), '工具调用直接消费 data');
+  const k30 = createKernel({ adapter: new WBCore.Storage.MemoryAdapter() });
+  const shapes30 = {
+    inspect_workspace: (d) => !!(d.stats && d.graph && d.stables),
+    list_universe: (d) => Array.isArray(d.items),
+    query_graph: (d) => Array.isArray(d.nodes) && Array.isArray(d.edges),
+    audit_log: (d) => Array.isArray(d.items),
+    verify_audit: (d) => typeof d.integrity === 'string',
+  };
+  for (const [tool, check] of Object.entries(shapes30)) {
+    const env = await WBCore.RPC.handle(k30, 'universe.call', {
+      tool, args: tool === 'audit_log' ? { limit: 60 } : {}, actor: 'user',
+    });
+    assert.equal(env.success, true, `${tool} 通过 universe.call 成功`);
+    assert.ok(check(env.data || {}), `${tool} 的 data 符合管理页消费结构`);
+    assert.ok(!('success' in (env.data || {})), `${tool} 返回的是 data 而非信封`);
+  }
+  const scope30 = await WBCore.RPC.handle(k30, 'universe.scope', {});
+  assert.ok(scope30.success && scope30.data.scope && scope30.data.permission, 'scope 直接返回可读的工作区与权限');
+  k30.destroy();
+  ok('模块宇宙管理页：RPC 信封契约 / 首屏六个工具真实可用');
 
   console.log(`\n  模块架构测试：${passed}/${passed} 组全部通过`);
 }

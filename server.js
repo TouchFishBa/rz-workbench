@@ -8,7 +8,9 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
+const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { Workbench, StoreError } = require('./core');
+const { allowsWebRequest } = require('./core/transport-trust');
 
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -16,6 +18,12 @@ const RENDERER = path.join(__dirname, 'renderer');
 const CORE = path.join(__dirname, 'core');
 const wb = new Workbench();
 const sseClients = new Set();
+const engineeringSession = randomBytes(32).toString('hex');
+
+function hasEngineeringSession(req) {
+  const value = /(?:^|;\s*)wb_engineering=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+  return !!value && timingSafeEqual(Buffer.from(value), Buffer.from(engineeringSession));
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -65,7 +73,7 @@ function broadcast(type, payload) {
   }
 }
 
-for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream']) {
+for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream', 'ui-command', 'engineering-change']) {
   wb.on(type, (payload) => broadcast(type, payload));
 }
 
@@ -104,7 +112,10 @@ function sse(req, res) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || HOST}`);
+  if (!allowsWebRequest(req, HOST, PORT)) {
+    return fail(res, new StoreError('请求来源或格式不受信任', 'PERMISSION_DENIED'), 403);
+  }
+  const url = new URL(req.url, `http://${req.headers.host}`);
   const p = url.pathname;
   const method = req.method.toUpperCase();
 
@@ -116,13 +127,21 @@ const server = http.createServer(async (req, res) => {
     const idMatch = p.match(/^\/api\/projects\/([^/]+)$/);
     const catMatch = p.match(/^\/api\/categories\/([^/]+)$/);
 
-    if (p === '/api/capabilities' && method === 'GET')
-      return ok(res, { nativePicker: false, mode: 'web', platform: process.platform });
+    if (p === '/api/capabilities' && method === 'GET') {
+      return send(res, 200, { ok: true, data: { nativePicker: false, mode: 'web', platform: process.platform } }, {
+        'Set-Cookie': `wb_engineering=${engineeringSession}; HttpOnly; SameSite=Strict; Path=/api`,
+      });
+    }
 
     if (p === '/api/snapshot' && method === 'GET') return ok(res, wb.getSnapshot());
 
     // 可插拔模块 / Agent 统一 RPC：与 Electron IPC 共用 core/modules/rpc.js
-    if (p === '/api/rpc' && method === 'POST') return ok(res, await wb.rpc(body.method, body.payload || body));
+    if (p === '/api/rpc' && method === 'POST') {
+      if (typeof body.method === 'string' && body.method.startsWith('engineering.') && !hasEngineeringSession(req)) {
+        return fail(res, new StoreError('工程任务需要有效的工作台会话，请刷新页面', 'PERMISSION_DENIED'), 403);
+      }
+      return ok(res, await wb.rpc(body.method, body.payload || body));
+    }
 
     // ---- 项目 ----
     if (p === '/api/projects' && method === 'POST') return ok(res, wb.createProject(body));
@@ -180,6 +199,17 @@ server.listen(PORT, HOST, () => {
   console.log(`  数据文件    →  ${wb.dataFile}\n`);
 });
 
-const shutdown = () => { wb.shutdown(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); };
+let shuttingDown = false;
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  Promise.resolve(wb.shutdown())
+    .catch(() => { /* 退出流程不能被清理异常卡住 */ })
+    .finally(() => {
+      try { wb.pm.killAllSync(); } catch { /* noop */ }
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 1500).unref();
+    });
+};
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

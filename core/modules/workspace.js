@@ -13,18 +13,70 @@
   const NS = (root.WBCore = root.WBCore || {});
   const E = NS.Errors, U = NS.Util;
 
-  // 审计与快照目录不允许 Agent 改写，否则「可追溯」会被自己抹掉
+  // 审计与快照由专用审计服务访问，通用文件工具不可读写。
   const PROTECTED = ['data/modules/universe_audit', 'data/modules/universe_snap_'];
+  const PRIVATE_NAMES = new Set([
+    '.git', '.omx', '.agents', '.codex', '.workbuddy', '.claude', '.gemini', '.cursor',
+    '.ssh', '.aws', '.azure', '.gnupg', '.git-credentials', '.npmrc', '.pypirc', '.netrc', '_netrc',
+    'workbench.path.json', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519',
+  ]);
+  const ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+  const WIN_DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])(?: *\.|$)/i;
 
   function normalize(p) {
     return U.str(p).replace(/\\/g, '/').replace(/^\.\//, '');
+  }
+
+  // Windows 的不区分大小写匹配还可能涉及 Unicode 大写别名。
+  function pathKey(p) { return p.toUpperCase().toLowerCase(); }
+
+  function relativeParts(raw, allowEmpty) {
+    const slash = raw.replace(/\\/g, '/');
+    if (slash.startsWith('/')) return null;
+    if (!slash) return allowEmpty ? [] : null;
+    const segments = slash.split('/');
+    if (allowEmpty && segments.at(-1) === '') segments.pop();
+    const parts = segments.filter((part) => part !== '.');
+    if (parts.some((part) => !part || /[\x00-\x1f<>:"|?*]|^ |[. ]$/.test(part) || WIN_DEVICE.test(part))) return null;
+    return parts.length || allowEmpty ? parts : null;
+  }
+
+  function protectedPath(parts, protectWorkbenchData) {
+    const names = parts.map(pathKey);
+    const rel = names.join('/');
+    if (PROTECTED.some((prefix) => rel.startsWith(prefix))) {
+      return E.fail('AUDIT_PROTECTED', '审计与快照目录受保护，通用文件工具不可访问');
+    }
+    if ((protectWorkbenchData && names[0] === 'data' && rel !== 'data/.gitkeep') || names.some((name) =>
+      PRIVATE_NAMES.has(name) || /^\.env(?:\.|$)/.test(name) && !ENV_TEMPLATES.has(name)
+      || /\.(?:key|pem|pfx|p12|ppk)$/.test(name) || /^\.wb-file-[0-9a-f-]{36}\.tmp$/.test(name))) {
+      return E.fail('PERMISSION_DENIED', '通用文件工具不可访问宿主数据、控制文件或凭据');
+    }
+    return null;
+  }
+
+  // 解码只用于额外的安全检查，交给宿主的文件名保留原字面值。
+  function validatePath(rel, options = {}) {
+    const raw = rel == null ? '' : String(rel);
+    const parts = relativeParts(raw, options?.allowEmpty);
+    let decoded = raw;
+    try { decoded = decodeURIComponent(raw); } catch { /* 原文件名可能含有字面百分号 */ }
+    const decodedParts = decoded === raw ? parts : relativeParts(decoded, options?.allowEmpty);
+    if (!parts || !decodedParts) return E.fail('PATH_ESCAPE_DENIED', '路径必须是工作区内的有效相对路径');
+    const protectWorkbenchData = options?.protectWorkbenchData !== false;
+    return protectedPath(parts, protectWorkbenchData)
+      || (decoded !== raw && protectedPath(decodedParts, protectWorkbenchData)) || E.ok(parts.join('/'));
   }
 
   /** 默认内存 IO：Demo / 测试使用；Node 宿主会注入基于 fs 的实现 */
   class MemoryIO {
     constructor() { this.map = new Map(); this.kind = 'memory'; }
     read(rel) { return this.map.has(rel) ? this.map.get(rel) : null; }
-    write(rel, content) { this.map.set(rel, String(content)); return true; }
+    write(rel, content, expected) {
+      if (expected !== undefined && this.read(rel) !== expected) E.raise('CONFLICT');
+      this.map.set(rel, String(content));
+      return true;
+    }
     remove(rel) { return this.map.delete(rel); }
     list(prefix) { return [...this.map.keys()].filter((k) => !prefix || k.startsWith(prefix)); }
     exists(rel) { return this.map.has(rel); }
@@ -56,29 +108,15 @@
       return E.ok(this.scope());
     }
 
-    /**
-     * 路径解析。拒绝：空、绝对路径、Windows 盘符、UNC、.. 逃逸、URL 编码绕过、NUL。
-     * forWrite=true 时额外拒绝改写审计 / 快照目录。
-     */
     resolve(rel, options) {
-      const o = options || {};
-      const raw = U.str(rel);
-      if (!raw && !o.allowEmpty) return E.fail('PATH_ESCAPE_DENIED', '路径不能为空');
-      if (raw.includes('\0')) return E.fail('PATH_ESCAPE_DENIED', '路径含有非法字符');
-      if (/^[a-zA-Z]:[\\/]/.test(raw) || /^\//.test(raw) || /^\\\\/.test(raw)) {
-        return E.fail('PATH_ESCAPE_DENIED', '不接受绝对路径或跨盘路径，只能写当前项目内的相对路径');
-      }
-      const p = normalize(raw);
-      let decoded = p;
-      try { decoded = decodeURIComponent(p); } catch { /* 保留原串 */ }
-      const parts = decoded.split('/');
-      if (parts.includes('..') || parts.includes('') && !o.allowEmpty) {
-        return E.fail('PATH_ESCAPE_DENIED', '路径不能包含 .. 或空段');
-      }
-      if (o.forWrite && PROTECTED.some((pre) => p.startsWith(pre) || decoded.startsWith(pre))) {
-        return E.fail('AUDIT_PROTECTED', '审计与快照目录受保护，不允许改写');
-      }
-      return E.ok({ rel: p, abs: this.root + '/' + p, workspaceId: this.workspaceId });
+      return this._withPath(rel, options, (p) => {
+        if (this.io.check) this.io.check(p, options);
+        return E.ok({ rel: p, abs: this.root + '/' + p, workspaceId: this.workspaceId });
+      });
+    }
+    _withPath(rel, options, operation) {
+      const r = validatePath(rel, options);
+      return E.isOk(r) ? E.attempt(() => operation(r.data)) : r;
     }
     assertWritable(rel) { return this.resolve(rel, { forWrite: true }); }
     assertOwner(owner) {
@@ -97,33 +135,26 @@
     }
 
     read(rel) {
-      const r = this.resolve(rel);
-      if (!E.isOk(r)) return r;
-      return E.ok(this.io.read(r.data.rel));
+      return this._withPath(rel, undefined, (p) => E.ok(this.io.read(p)));
     }
-    write(rel, content) {
-      const r = this.assertWritable(rel);
-      if (!E.isOk(r)) return r;
-      const text = String(content === undefined || content === null ? '' : content);
-      this.io.write(r.data.rel, text);
-      return E.ok({ rel: r.data.rel, bytes: text.length });
+    write(rel, content, expected) {
+      return this._withPath(rel, undefined, (p) => {
+        const text = String(content ?? '');
+        this.io.write(p, text, expected);
+        return E.ok({ rel: p, bytes: text.length });
+      });
     }
     remove(rel) {
-      const r = this.assertWritable(rel);
-      if (!E.isOk(r)) return r;
-      return E.ok({ rel: r.data.rel, removed: this.io.remove(r.data.rel) });
+      return this._withPath(rel, undefined, (p) => E.ok({ rel: p, removed: this.io.remove(p) }));
     }
     list(prefix) {
-      const r = prefix ? this.resolve(prefix) : this.resolve('', { allowEmpty: true });
-      if (!E.isOk(r)) return r;
-      return E.ok(this.io.list(r.data.rel));
+      return this._withPath(prefix, { allowEmpty: true }, (p) => E.ok(this.io.list(p).filter((entry) => E.isOk(validatePath(entry)))));
     }
     exists(rel) {
-      const r = this.resolve(rel);
-      return E.isOk(r) ? E.ok(!!this.io.exists(r.data.rel)) : r;
+      return this._withPath(rel, undefined, (p) => E.ok(!!this.io.exists(p)));
     }
   }
 
-  NS.Workspace = { WorkspaceGuard, MemoryIO, PROTECTED };
+  NS.Workspace = { WorkspaceGuard, MemoryIO, PROTECTED, validatePath, pathKey };
   if (typeof module === 'object' && module.exports) module.exports = NS.Workspace;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

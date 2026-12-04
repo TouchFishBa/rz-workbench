@@ -5,10 +5,18 @@
  * - stdout / stderr 按行切分，带时间戳与流类型推送
  * - Windows 下用 taskkill /T 结束整棵进程树
  */
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 
 let seq = 0;
+
+function childEnvironment() {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (/^WORKBENCH_ENGINEERING_RUNNER_(?:URL|TOKEN)$/i.test(name)) delete env[name];
+  }
+  return env;
+}
 
 class ProcessManager extends EventEmitter {
   constructor({ bufferSize = 2000 } = {}) {
@@ -67,7 +75,7 @@ class ProcessManager extends EventEmitter {
         cwd: project.path,
         shell: true,
         windowsHide: true,
-        env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', PYTHONUNBUFFERED: '1' },
+        env: { ...childEnvironment(), FORCE_COLOR: '0', NO_COLOR: '1', PYTHONUNBUFFERED: '1' },
       });
     } catch (err) {
       this._push(project.id, 'system', `启动失败：${err.message}`);
@@ -111,7 +119,7 @@ class ProcessManager extends EventEmitter {
     try {
       if (process.platform === 'win32' && entry.pid) {
         // shell:true 时 child.kill() 只结束 cmd.exe，必须连子进程树一起结束
-        const killer = spawn('taskkill', ['/pid', String(entry.pid), '/t', '/f'], { windowsHide: true });
+        const killer = spawn('taskkill', ['/pid', String(entry.pid), '/t', '/f'], { windowsHide: true, env: childEnvironment() });
         killer.on('error', () => { try { entry.child.kill(); } catch { /* noop */ } });
       } else {
         entry.child.kill('SIGTERM');
@@ -123,8 +131,45 @@ class ProcessManager extends EventEmitter {
     }
   }
 
+  /**
+   * 等待所有运行中的子进程真正退出（监听 close），而不是只把 taskkill 发出去就返回。
+   * 应用退出时若不等这一步，主进程先退出会把 taskkill 一起带走，项目与终端窗口就会残留。
+   */
+  drain(timeoutMs = 4000) {
+    const entries = [...this.running.values()];
+    if (!entries.length) return Promise.resolve({ stopped: 0, remaining: 0 });
+    return Promise.all(entries.map((entry) => new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        entry.child.removeListener('close', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      entry.child.once('close', finish);
+    }))).then(() => ({ stopped: entries.length, remaining: this.running.size }));
+  }
+
+  /** 同步兜底：Node 即将退出、来不及走异步流程时，再同步杀一次整棵进程树 */
+  killAllSync() {
+    for (const entry of this.running.values()) {
+      try {
+        if (process.platform === 'win32' && entry.pid) {
+          spawnSync('taskkill', ['/pid', String(entry.pid), '/t', '/f'], { windowsHide: true, timeout: 1500, stdio: 'ignore', env: childEnvironment() });
+        } else {
+          entry.child.kill('SIGKILL');
+        }
+      } catch { /* 退出兜底不允许抛错 */ }
+    }
+  }
+
+  /** 返回等待 Promise：调用方（应用退出流程）必须 await，确保进程树清理完成 */
   stopAll() {
-    for (const id of this.runningIds()) this.stop(id);
+    const ids = this.runningIds();
+    for (const id of ids) this.stop(id);
+    return this.drain();
   }
 }
 

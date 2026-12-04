@@ -198,7 +198,7 @@ input, textarea, select { outline: none; }
 .icon-btn.tiny svg { width: 14px; height: 14px; }
 
 .win-controls { display: none; gap: 2px; margin-left: var(--s2); padding-left: var(--s2); border-left: 1px solid var(--border); }
-body[data-mode="electron"] .win-controls { display: flex; }
+body[data-host-mode="electron"] .win-controls { display: flex; }
 .win-controls button {
   width: 30px; height: 28px; border-radius: var(--r-sm); color: var(--text-2);
   font-size: 15px; line-height: 1; transition: background var(--dur) var(--ease);
@@ -555,6 +555,16 @@ body.console-collapsed .collapse-btn { transform: rotate(180deg); }
 .textarea { resize: vertical; min-height: 68px; line-height: 1.6; }
 .select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%); background-position: calc(100% - 15px) 51%, calc(100% - 10px) 51%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 28px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--s3); }
+.form-grid .field-full { grid-column: 1 / -1; }
+@media (max-width: 620px) { .form-grid { grid-template-columns: 1fr; } }
+.btn[hidden] { display: none; }
+.image-field { display: flex; align-items: center; gap: var(--s3); }
+.image-slot { width: 96px; height: 96px; flex: none; display: grid; place-items: center; overflow: hidden; border: 1px dashed var(--line-strong); border-radius: var(--r-md); background: var(--surface-sunk); color: var(--text-3); font-size: 12px; }
+.image-slot img { width: 100%; height: 100%; object-fit: cover; }
+.image-actions { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-start; }
+.cell-thumb { display: block; width: 34px; height: 34px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--r-sm); }
+.board-thumb { width: 28px; height: 28px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--r-sm); vertical-align: middle; }
 .input-row { display: flex; gap: var(--s2); }
 .input-row .input { flex: 1; min-width: 0; }
 .hint { margin-top: 6px; font-size: 11px; color: var(--text-3); line-height: 1.6; }

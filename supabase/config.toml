@@ -1,0 +1,5 @@
+project_id = "mydesk"
+
+[functions.mydesk-agent]
+# The function validates the signed-in caller with /auth/v1/user.
+verify_jwt = false

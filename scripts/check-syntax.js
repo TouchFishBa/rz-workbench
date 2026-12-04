@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
-const dirs = ['core', 'electron', 'renderer', 'scripts'];
+const dirs = ['core', 'electron', 'launcher', 'renderer', 'scripts'];
 const files = ['server.js'];
 
 function walk(dir, rel) {

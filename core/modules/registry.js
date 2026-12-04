@@ -81,7 +81,7 @@
       }
       mod.permissions = U.clone(rec.permissions);
       // 只有显式开启示例数据、且该模块从未注入过时才会写入样例
-      if (this.autoSeed && this.manifest.settings.seedSamples && !rec.seeded) {
+      if (!o.noSeed && this.autoSeed && this.manifest.settings.seedSamples && !rec.seeded) {
         mod.onInstall();
         rec.seeded = true;
       }
@@ -91,7 +91,25 @@
 
     /** 启动装配：内置模块 + 持久化的自定义模块 */
     bootstrap() {
-      for (const def of (NS.ModuleDefs || [])) this._install(def, { builtin: true });
+      const seededOnce = this.manifest.settings.seededOnce || {};
+      for (const def of (NS.ModuleDefs || [])) {
+        const id = def.metadata.id;
+        // seedOnce：默认播种一次的普通模块，可停用可卸载，卸载后不复活
+        if (def.metadata.seedOnce) {
+          const rec = this.manifest.modules[id];
+          if (rec && rec.builtin && !rec.custom) {
+            // 旧版曾把它装成内置：迁移为普通模块，已有数据不动
+            rec.builtin = false; rec.custom = true;
+            this._install(def, { custom: true });
+          } else if (!rec && !seededOnce[id]) {
+            this._install(def, { custom: true });
+          }
+          seededOnce[id] = true;
+          continue;
+        }
+        this._install(def, { builtin: true });
+      }
+      this.manifest.settings.seededOnce = seededOnce;
       for (const [id, rec] of Object.entries(this.manifest.modules)) {
         if (this.modules.has(id) || !rec.custom || !rec.customDef) continue;
         try { this._install(rec.customDef, { custom: true }); } catch (err) { console.error('[registry] 恢复自定义模块失败', id, err); }
@@ -176,6 +194,23 @@
       });
     }
 
+    /** 内置模块开放结构编辑：把当前运行时定义固化为 customDef，之后与自定义模块同权（持久化、可审计撤销） */
+    makeCustomizable(id) {
+      return E.attempt(() => {
+        const mod = this._require(id);
+        const rec = this.manifest.modules[id];
+        if (rec.custom) return E.ok({ id, custom: true });
+        rec.custom = true;
+        rec.customDef = serializable({
+          metadata: mod.metadata, schema: mod.schema,
+          templates: mod.templates, permissions: mod.permissions,
+        });
+        rec.updatedAt = Date.now();
+        this._save(); this._changed('upgraded', id);
+        return E.ok({ id, custom: true });
+      });
+    }
+
     /**
      * 运行时扩展枚举选项：模型/用户写入一个尚不存在的状态值（如「已过期」）时，
      * 不再整条写入失败，而是把新值补进字段定义，下拉框与看板随后自动出现该列。
@@ -219,6 +254,23 @@
      * 自定义模块同步写回 customDef（重启不丢）；内置模块靠 bootstrap 重新应用。
      */
     applyOverrides() {
+      // 审计事务可能改写了注册表 manifest（删除/恢复业务模块会把它作为 doc op 纳入事务）：
+      // 先从适配器重载，再据此同步各模块启停状态，侧边栏才能随删除/撤销/回滚实时刷新。
+      this.manifest = St.readJson(this.adapter, 'registry', this.manifest);
+      for (const [id, mod] of this.modules) {
+        const rec = this.manifest.modules[id];
+        if (!rec) continue;
+        const want = rec.state === 'disabled' ? 'disabled' : 'enabled';
+        if (mod.state !== want) { if (want === 'disabled') mod.onDisable(); else mod.onEnable(); }
+      }
+      // 自定义模块的 schema 以 customDef 为准：审计撤销/回滚字段编辑后，
+      // 运行时字段要跟着重载，界面与校验才同步恢复。
+      for (const [id, mod] of this.modules) {
+        const rec = this.manifest.modules[id];
+        if (!rec || !rec.custom || !rec.customDef || !rec.customDef.schema) continue;
+        mod.schema = NS.Schema.normalize(U.clone(rec.customDef.schema));
+        if (rec.version) mod.metadata.version = rec.version;
+      }
       const ov = this.moduleOverrides();
       const builtinDefs = NS.ModuleDefs || [];
       // 先恢复到定义里的原值，再套用覆盖：否则撤销一条改名后，
@@ -244,6 +296,30 @@
       // 重启与回滚都从同一套基准重建。
       this._changed('metadata', null);
       return n;
+    }
+
+    /** 恢复快照后，按存储中的注册表同步运行时模块。 */
+    syncFromDisk() {
+      this.manifest = St.readJson(this.adapter, 'registry', this.manifest);
+      if (!this.manifest || !this.manifest.modules) this.manifest = { version: 1, settings: { seedSamples: false }, modules: {} };
+      const defs = NS.ModuleDefs || [];
+      for (const [id] of [...this.modules]) if (!this.manifest.modules[id]) this.modules.delete(id);
+      for (const [id, rec] of Object.entries(this.manifest.modules)) {
+        const def = rec.custom && rec.customDef ? rec.customDef : defs.find((d) => d.metadata.id === id);
+        if (!def) continue;
+        if (!this.modules.has(id)) {
+          try { this._install(def, { custom: !!rec.custom, noSeed: true }); }
+          catch (err) { console.error('[registry] 回撤恢复模块失败', id, err); }
+          continue;
+        }
+        const mod = this.modules.get(id);
+        mod.schema = NS.Schema.normalize(U.clone(def.schema), def);
+        mod.metadata.version = rec.version || mod.metadata.version;
+        mod.permissions = U.clone(rec.permissions || mod.permissions);
+      }
+      this.applyOverrides();
+      this._changed('rollback', null);
+      return this.describeAll();
     }
 
     /** 全局开关：新模块是否自动注入示例数据（默认关闭） */

@@ -8,7 +8,7 @@
 
 - **个人 Agent 主控（默认首页）** — **接入的 AI 模型就是工作台的大脑**：模型自己决定调用哪些工具、查哪个模块、怎么组织回复（不是固定话术匹配）。支持外部 API（OpenAI 兼容 / Claude）与本地部署模型（Ollama / LM Studio / llama.cpp），换模型只改配置。只读查询直接答，**所有写操作先在对话里展示变更预览，确认后才落库**；未接模型时明确标注「离线指令模式」并降级。
 - **个人网站导航** — 名称 / URL / 一句话用途 / 标签 / 添加时间；点卡片新标签页打开；搜索、标签筛选、增删改查、JSON 导入导出
-- **收支记账** — 金额 / 收支类型 / 可自定义分类 / 发生时间 / 备注；按日周月年统计，手写 SVG 柱状图、饼图、折线图；分类、时间范围、金额区间组合筛选；CSV / JSON 导出
+- **收支记账** — 金额 / 收支类型 / 可自定义分类 / 发生时间 / 备注；按日周月年统计，手写 SVG 柱状图（每根柱顶显示金额）与收入 / 支出双环形分类图（两栏共用 640×232 视口、图例贴底平齐）；分类、时间范围、金额区间组合筛选；CSV / JSON 导出
 - **生活琐事日志** — 标题 / 时间 / 地点 / 参与人 / 描述 / 标签；生病、拜访、游戏通关、观影、运动五个模板；时间线、搜索、标签筛选、编辑删除
 - **模块管理** — 启用 / 停用 / 卸载 / 升级 / 权限控制（读取、写入、Agent 受限写、管理）；用一句话生成新模块，自动出 schema、统一接口与「列表 + 表单 + 筛选」界面，侧边栏立刻出现入口
 - **模块宇宙（一切皆可模块）** — 页面 / 数据 / 配置 / 能力 / 代码 / 组合 / 工作区 统一为同一种模块；Agent 在【当前用户 + 当前工作区】内拥有最高增删改查权限，可自由创建、组合、重命名、删除、查询专属模块并改写项目内代码；所有写自动进入事务与 append-only 哈希审计链，支持单条撤销、按步回滚、稳定点回滚，应用起不来时还有独立命令行回滚入口
@@ -31,6 +31,25 @@ npm run dist             # → dist/ 下生成免安装版 + 安装版
 npm run dist:portable    # → 只生成免安装版 LOCAL-BENCH-Portable.exe
 ```
 
+### Windows 独立版本启动器
+
+使用 Node.js 22 或更新版本。将 `launcher` 目录保存在候选应用目录之外，并为启动器选择专用宿主目录，例如 `D:\My-IP-Host-Control\launcher`。输入由打包生成的 `win-unpacked` 应用目录。先用 `inspect` 计算摘要，核对候选后将该 `candidateId` 传给 `activate`。
+
+```powershell
+node launcher/launch.js inspect 'D:\Builds\My-IP\win-unpacked' 1.0.1
+node launcher/launch.js activate 'D:\My-IP-Host-Control\launcher' 'D:\Builds\My-IP\win-unpacked' 1.0.1 '<candidateId>'
+node launcher/launch.js status 'D:\My-IP-Host-Control\launcher'
+node launcher/launch.js start 'D:\My-IP-Host-Control\launcher'
+```
+
+首次 `activate` 可在摘要后追加一个已停止使用的业务数据目录，作为初始副本。以后切换会复制启动器管理的数据和控制存储，包括对应的工程任务记录。切换前关闭由该启动器打开的工作台。启动器检查实际 Electron 界面、核心 RPC 和 Agent 的只读审计校验工具。候选通过检查并正常退出后，才成为 `start` 选用的版本。候选启动失败或试运行中断时，已启用的版本及其数据继续可用。用 `status` 查看失败原因和包内文件差异。
+
+试运行使用数据副本及独立浏览器配置，应用进程具有当前 Windows 用户的权限。此流程由用户批准候选哈希后从独立命令行触发，适用于本机受信候选的试运行和切换。
+
+工程任务也可自动提交本机更新。先用独立启动器为目标登记初始版本。源码版使用项目自带的宿主工具链。已打包的工作台可用 `WORKBENCH_RELEASE_TOOLCHAIN` 指向预先安装了依赖和 Electron 运行时的可信源码目录。`WORKBENCH_RELEASE_TARGET` 可指定已登记的启动器目录，默认使用当前受管实例的目标或宿主控制目录下的 `launcher`。设置 `WORKBENCH_LOCAL_NPM_CACHE` 指向锁文件对应的完整离线缓存。Windows 图标编辑工具可用 `WORKBENCH_RELEASE_RCEDIT` 指定，默认读取本机 Electron Builder 缓存。
+
+在「Agent → 工程任务 → 查看工作区 → 发布 Windows 候选」，先对当前候选跑适用的验收，再预览并授权发布。工作台自动打包这份修订、计算包摘要、提交给独立启动器，并保存回执。正在运行的受管工作台会正常退出，由启动器试运行候选后打开可用版本。重新打开工程任务的「查看发布结果」可读取结果。自动发布产物为 `win-unpacked`，使用声明式打包配置和离线依赖，安装包仍可通过上面的 `dist` 命令生成。
+
 其他运行形态：
 
 | 命令 / 操作 | 说明 |
@@ -38,9 +57,9 @@ npm run dist:portable    # → 只生成免安装版 LOCAL-BENCH-Portable.exe
 | `npm run serve` | 本地 Web 模式，浏览器打开 `http://127.0.0.1:4173` |
 | 双击 `renderer/index.html` | 离线 Demo，内核在浏览器里跑，数据存 localStorage（顶栏有「演示数据」徽标） |
 | `npm run check` | 全量 JS 语法检查（递归覆盖 `core/modules/`、`renderer/modules/`） |
-| `npm test` | 旧链路冒烟测试 + 模块架构测试 |
-| `npm run test:modules` | 只跑模块架构测试（24 组） |
-| `npm run test:universe` | 只跑模块宇宙验证（12 组） |
+| `npm test` | 冒烟 + 模块架构 + 模块宇宙 + controller / logs / gating / body 专项测试 |
+| `npm run test:modules` | 只跑模块架构测试（31 组） |
+| `npm run test:universe` | 只跑模块宇宙验证（13 组） |
 | `npm run rollback -- list` | 查看变更审计链；`undo <id>` / `steps <N>` / `stable` / `to <seq>` 回滚 |
 
 `PORT` / `HOST` 可改 Web 模式监听地址。国内网络可用 `ELECTRON_MIRROR`、`ELECTRON_BUILDER_BINARIES_MIRROR` 指向 npmmirror 加速。
@@ -92,9 +111,83 @@ core/modules/      同构内核（Node 与浏览器共用同一份 UMD 脚本）
 
 **对话输入框**：可直接 `Ctrl+V` 粘贴图片（自动压缩到 1024px，最多 4 张，发送前可逐张移除）；支持视觉的模型会按 OpenAI `image_url` / Claude `image` / Ollama `images` 协议收到图片，不支持视觉的服务会自行报错，图片不落盘、不进历史。底部一行工具栏，左侧是当前大脑下拉（直接读取「设置 → 模型配置」里保存的配置与当前启用项，可一键切换本地 / 云端模型，或切回离线；「管理模型…」直达设置页）、工具数、以及**真实连接状态**（红点 +「连接失败」/ 绿点，与设置页共用同一份 30 秒状态缓存，不会各发一次请求），旁边是写入权限下拉。两个下拉都是**主题化自定义组件**（内联 SVG、跟随深浅主题、向上弹出、支持键盘操作），不再是 Windows 原生蓝色弹层。右侧是本轮**真实运行指标** `tok/s · tokens · 生成耗时`。指标来自各协议返回的 token 用量：Ollama / LM Studio / llama.cpp 用 `eval_count ÷ eval_duration` 算纯生成速率，OpenAI / Claude 用 `usage` 与请求耗时算平均速率；多轮工具调用会累加。只有接了模型且拿到真实用量才显示，离线模式整块隐藏，不显示任何估算或假数据。模型回复默认逐字流式输出（详见下节）。
 
-**流式输出与文本选择**：对接 OpenAI 兼容端点（openai / LM Studio / llama.cpp）时，请求带 `stream: true`，`llm.js` 逐帧解析 SSE 的 `data: {...}`，把 `delta.content` 通过独立的 `chat-stream` 事件推到界面，只更新最后一条气泡的文本节点（不整页重绘、不冲掉输入草稿）；流结束后用完整 `reply` 覆盖一次，补齐引用 / 工具轨迹 / 预览卡。多轮工具调用里若某轮转为 `tool_calls`，分片 `arguments` 会拼齐再执行，并推 `reset` 把已显示的半句换成「正在查询工作台…」。Qwen3 / DeepSeek 等推理模型的 `delta.reasoning_content` 单独处理，只提示「正在思考…」，不混进回答正文。**不需要改模型启动参数**：llama.cpp 的 `/v1/chat/completions` 原生支持 `stream:true`；若服务端忽略该参数返回普通 JSON，或代理误标 `content-type`，会自动降级成一次性解析，不会报错。Claude（`content_block_delta`）与 Ollama（NDJSON）协议不同，暂保持一次性返回。聊天文字可选中复制由三层保证：`shell.css` 显式 `user-select:text` + `index.html` 内联 `!important` + `shell.js` 启动时运行时注入，避免旧窗口 / 旧 asar 样式缓存导致「源码改了但界面没变」；每条助手回复还带一个一键复制按钮，降级走 `execCommand('copy')`。
+**流式输出与文本选择**：对接 OpenAI 兼容端点（openai / LM Studio / llama.cpp）时，请求带 `stream: true`，`llm.js` 逐帧解析 SSE 的 `data: {...}`，把 `delta.content` 通过独立的 `chat-stream` 事件推到界面，只更新最后一条气泡的文本节点（不整页重绘、不冲掉输入草稿）；流结束后用完整 `reply` 覆盖一次，补齐引用 / 工具轨迹 / 预览卡。多轮工具调用里若某轮转为 `tool_calls`，分片 `arguments` 会拼齐再执行，并推 `reset` 把已显示的半句换成「正在查询工作台…」。Qwen3 / DeepSeek 等推理模型的 `delta.reasoning_content` 单独处理，只提示「正在思考…」，不混进回答正文。**不需要改模型启动参数**：llama.cpp 的 `/v1/chat/completions` 原生支持 `stream:true`；若服务端忽略该参数返回普通 JSON，或代理误标 `content-type`，会自动降级成一次性解析，不会报错。Claude（`content_block_delta`）与 Ollama（NDJSON）协议不同，暂保持一次性返回。聊天文字可选中复制由三层保证：`shell.css` 显式 `user-select:text` + `index.html` 内联 `!important` + `shell.js` 启动时运行时注入，避免旧窗口 / 旧 asar 样式缓存导致「源码改了但界面没变」。用户消息气泡底色与全局 `::selection` 高亮同为 `--accent-soft`、文字同为 `--text`，曾导致框选后完全看不出选中态（误以为「用户消息不能复制」），现给用户气泡内选区单独换 `--accent` / `--on-accent` 强对比配色，并同样写入三层兜底；每条消息渲染时还对正文 inline 强制 `user-select:text !important`。助手回复后的一键复制按钮已移除，所有消息统一靠框选 + Ctrl+C。
 
-**数据安全**：所有数据落在项目根目录 `data/`（`data/workbench.json` 存项目登记，`data/modules/*.json` 存模块注册表与业务数据），**不写入 C 盘用户目录**；`data/` 已加入 `.gitignore`。首次启动会把旧版放在 `~/.local-bench/` 的数据自动复制迁移进来（源文件保留为备份）。打包成 exe 后改用 exe 同级 `data/`，也可用环境变量 `WORKBENCH_DATA_DIR` 指定其他目录。设置页提供「导出 JSON 备份 / 导入恢复」、示例数据开关、清空对话与主题切换；每个模块仍可单独导入导出并清空示例数据。图表全部为内联 SVG，页面零外部框架 / CDN / 字体依赖。
+**双生皮肤与主题下拉**：设置页「外观与运行 → 主题」由按钮改为主题化下拉框，四项可选：`light` 纸墨浅色、`dark` 墨夜深色、`kawaii` 糖霜午睡、`wild` 雾林标本。后两套是叠加在基准设计系统上的完整风格皮肤，实现于 `renderer/theme-skins.css`：只重定义语义 token 与形状语言（圆角 / 描边 / 阴影 / 字距 / 背景纹理），DOM 与信息密度不变，因此所有模块、弹窗、表格与下拉框自动适配；下拉菜单自身也随皮肤变形（可爱主题圆角粉彩 + 圆形色标，雾林主题方角细金边 + 菱形色标），每个选项带主题色点。两套皮肤各有 8 个独立设计元素（可爱：奶油小兽、棉花糖云、四角星、糖珠、笑脸徽章、糖果斜纹、蝴蝶结、爱心；雾林：侧身鹿、鹿角、层叠山脊、月轮与雾、蕨叶、蹄印、羽毛、标本标签），分主视觉、辅助元素、背景纹理三层；装饰层 `pointer-events:none` 且 `aria-hidden`，漂浮动画在 `prefers-reduced-motion` 下关闭（雾林线稿静止）。**雾林标本 v2**：第一版的巨大兽瞳有正面凝视感，高饱和橙与硬投影也过于刺激，现按 Forestcore / 19 世纪自然史图鉴重做为侧身鹿与雾林山脊，配色降饱和、字重 900→800、去掉硬投影；所有插画均为本地内联 SVG，不依赖外网图片（应用离线运行、零 CDN）。正文对比度最低 4.81:1（kawaii）/ 5.91:1（wild），全部 ≥ WCAG AA 4.5:1。完整色彩规范、元素组合示意与排版建议见 `brand/theme-showcase.html`（浏览器直接打开）。主题值经 `settings.set('ui.theme')` → 配置服务白名单 → 宿主持久化，内核 `ui.command(setTheme)` 与顶栏一键循环共用 `WorkbenchShell.setTheme()`。「本地项目」是独立 iframe 页面，也通过 URL 主题参数 + `postMessage` 同步皮肤，项目卡片与日志控制台都会跟随变化。
+
+**业务数据**在开发态默认位于项目的 `data/`，Windows 安装版默认使用宿主目录里的安装专用 `data/`。可用 `WORKBENCH_DATA_DIR` 指定业务数据目录。设置页和各模块仍提供 JSON 导出和恢复。
+
+**宿主控制存储**在有 D 盘的 Windows 上默认使用 `D:\My-IP-Host-Control`，其他环境使用 `~/.local-bench/host-control/`。开发者模式、写入模式、审计链、写前快照、对话检查点和设置备份按模块数据目录隔离。首次启动会复制旧记录并保留原文件。可用 `WORKBENCH_CONTROL_DIR` 指定工作区外的其他目录。对话回撤保留当前授权，将选中的用户消息放回输入框，并移除该消息及后续对话。
+
+**Windows 卸载**提供默认不勾选的「同时删除此安装版的存储」选项。勾选后只清理对应安装和当前 Windows 用户的专用目录。手动指定的外部数据目录、其他安装的存储和登记的项目目录保留。升级和静默卸载保留存储。
+
+**工程任务**在 Agent 页面展开「工程任务」后创建。选择本地文件夹即可冻结一份文件快照，普通文件夹可直接使用。任务和候选修订保存在宿主控制目录，重启后继续追踪。通过「查看工作区」搜索、分段读取、预览差异，或在本机用当前配置的模型修改候选副本。差异会标出任务期间变动的原文件。候选文件编辑无需配置运行器。浏览器 Demo 的工程任务由本机宿主提供。
+
+模型达到输出上限时，工作台丢弃该次工具调用，并在任务预算内用同一请求重试。每个工程修改回合最多重试两次，自动提高后的单次输出上限为 4096 token。达到上限仍被截断时，候选修改会显示为未完成，已写入的完整补丁仍可在差异预览中查看。
+
+通过本机验收后，可在「查看工作区 → 应用到原工作区」预览当前修订的新增、修改和删除，再确认写入。工作台重新核对候选摘要、验收报告及受影响的原文件。原文件已变化时显示冲突，候选差异保留。应用可处理文本和二进制文件。成功记录绑定候选、验收和原工作区。以后可用同一任务继续修改，差异以最近应用的修订为起点。
+
+批量应用会记录写入进度。某一步失败时，宿主按记录回退已开始的写入。应用进程中断后，重新打开该任务可选择「恢复中断的应用」。恢复前核对当前文件内容，遇到另一次编辑时会保留其内容并显示阻止恢复的路径。多文件按顺序写入，其他程序可能看到写入过程中的状态。
+
+在 Windows 上，可以在候选工作区运行受限语法检查和项目测试。宿主将指定候选修订复制到临时只读目录，由 Windows AppContainer 内的 Node.js 执行。检查报告绑定候选修订和内容摘要。桌面版从宿主 PATH 查找 Node.js，也可通过 `WORKBENCH_LOCAL_NODE` 指定工作区以外的本机 `node.exe`。
+
+「运行项目测试」使用 Node.js 22.10 及以上的 `node:test`。默认查找任务基线里的 `.test.js`、`.spec.js`、`*-test.js`、`test-*.js` 等命名的测试文件，也可填入基线测试的相对路径。宿主固定测试文件和测试目录里的夹具，保存每次测试的候选修订、测试集合摘要、退出码和诊断。「测试并自动修复」把测试失败交给当前模型，最多修复两次，每次用同一组测试重跑。网络受限、缺少依赖或没有完成测试汇总时，结果会说明原因。
+
+项目测试与被测模块在同一个受限 Node.js Worker 中运行。另可在「查看工作区 → 进程外验收」粘贴用户定义的 JSON。每条用例用新的受限进程调用 JavaScript 导出函数，工作台主进程独立比对 JSON 输出。候选进程只收到入口和本条参数，预期值由宿主保管。报告绑定候选修订、内容哈希和验收定义摘要。
+
+```json
+{"entry":"calc.cjs","exportName":"sum","cases":[{"args":[2,3],"expected":5}]}
+```
+
+每次可运行 1 至 5 个用例，参数与期望值分别最多 3 KiB。通过表示候选对这些输入提供了匹配输出。
+
+「查看工作区 → 候选启动验收」在一个新的 Windows 受限进程中启动候选的 Node.js 入口。同一进程按顺序处理 1 至 5 条请求，可以检验跨请求状态。工作台先等候选在标准输出发送 `{"type":"ready"}`，然后每次发送一行 `{"type":"request","id":"…","request":…}`。候选须逐条回复 `{"type":"response","id":"…","value":…}`，使用对应的请求 ID，并在标准输入结束后正常退出。诊断写到标准错误。期望值在工作台内比对，报告绑定候选修订和验收定义。该入口用于接入上述标准输入输出协议的 Node.js 程序，使用候选源码，无需安装依赖或开启网络。
+
+```json
+{"entry":"service.cjs","cases":[{"request":{"amount":5},"expected":{"total":5}},{"request":{"amount":2},"expected":{"total":7}}]}
+```
+
+「查看工作区 → HTTP 验收」需要 Node.js 22.6 或更新版本。入口导出 `(req, res)` 处理函数，可用 `exportName` 指定命名导出。真实 Node.js HTTP/1.1 解析器在 Windows 受限进程内通过内存流处理请求，不启动 TCP 监听。支持 1 至 5 条请求，按顺序调用同一处理函数，宿主比对状态码与最多 2 KiB 的 UTF-8 正文。可用 `body` 提供 JSON 请求正文。
+
+选择「HTTP 验收并修复」可让当前模型读取失败结果、修改候选，并通过 `verify_candidate` 复跑宿主固定的 HTTP 用例。工作台记录每次已验收的修订。模型在修改后结束时，宿主会核验当前候选。只有指定用例实际通过，报告才标记通过。
+
+```json
+{"entry":"server.cjs","cases":[{"method":"GET","path":"/health","expected":{"status":200,"body":"ok"}}]}
+```
+
+Electron 桌面版的「查看工作区 → 浏览器页面验收」在独立 Chromium 会话中加载候选快照的 HTML 和同源静态资源。支持 `text`（去除首尾空白的 DOM 文本）、`value`、`click` 和 `fill`，后者用 `value` 指定输入文本。每次最多 10 步，至少包含一个 `text` 或 `value` 断言。页面脚本关闭，适用于静态内容和原生表单交互。两种报告都绑定候选修订和验收定义。
+
+```json
+{"entry":"index.html","steps":[{"action":"fill","selector":"#name","value":"示例"},{"action":"value","selector":"#name","expected":"示例"}]}
+```
+
+「查看工作区 → JSON 配置验收」读取候选快照中的 UTF-8 JSON。可按 JSON Pointer 检查字段类型和期望值。缺少 `checks` 时仅验证文件能否加载；类型可选 `object`、`array`、`string`、`boolean`、`number`、`integer` 和 `null`。
+
+```json
+{"files":[{"path":"settings.json","checks":[{"pointer":"/port","type":"integer","expected":4173}]}]}
+```
+
+「查看工作区 → 图片与图标验收」使用桌面版隔离 Chromium 会话解码 PNG、JPEG、WebP、GIF、ICO 与 AVIF，可选择校验宽高。ICO 的结果是 Chromium 选用的帧。纯解码通过时只证明所选候选文件可解码和尺寸符合要求。
+
+```json
+{"files":[{"path":"build/icon.ico"},{"path":"logo.png","width":128,"height":128}]}
+```
+
+「查看工作区 → 旧数据迁移演练」使用脱敏 JSON 样本。迁移入口沿用标准输入输出的就绪与请求协议。正常请求为 `{"operation":"migrate","data":…}`，答复值为 `{"status":"migrated","data":…}`。故障请求额外携带 `"failAfterWrite":true`，由候选适配器负责在写入后触发故障并恢复旧数据，答复值为 `{"status":"failed","data":…}`。这两个进程都须把最终数据写到环境变量 `MY_IP_SANDBOX_SCRATCH` 指向的目录内的 `migration-data.json`。宿主核对最终文件，再将确认过的恢复数据交给独立启动的指定旧版读取入口。旧入口收到 `{"operation":"load","data":…}` 并返回 `{"status":"loaded","data":…}`。报告绑定候选修订与验收定义的哈希，不保存样本正文。演练覆盖适配器报告和最终数据，使用临时样本。
+
+```json
+{"entry":"migrate.cjs","legacyEntry":"legacy.cjs","legacy":{"version":1},"expected":{"version":2}}
+```
+
+「查看工作区 → 文档验收」检查候选 Markdown 的链接、图片引用和 Markdown 标题锚点。相对链接以文档所在目录解析，`/` 开头的链接以候选根目录解析。路径大小写须与快照一致。检查仅解析 Markdown 链接语法，外部链接计数后跳过。`examples` 可省略。每项用 `line` 指定代码围栏的起始行，支持 `js`、`javascript`、`cjs`（CommonJS）和 `mjs`（ES 模块）。选中的围栏在 Windows AppContainer 中按独立脚本执行，相对导入以文档所在目录解析。示例应退出 `0`，可用 `stdout` 校验完整输出（统一换行符后比较）。报告绑定候选修订，记录诊断及示例结果。
+
+```json
+{"files":["docs/usage.md"],"examples":[{"path":"docs/usage.md","line":12,"stdout":"42\n"}]}
+```
+
+「查看工作区 → 候选构建」支持单项目 npm v2/v3 锁文件和有 SHA-512 摘要的官方注册表依赖，含 `npm:` 注册表别名。工作台使用所配置 Node.js 随附的 npm，按锁文件从本机缓存离线安装。`WORKBENCH_LOCAL_NPM_CACHE` 可指定工作区外的缓存目录。缓存缺失或损坏时会报告未验证。依赖安装脚本和 `pre`、`post` 构建钩子会跳过。选择「仅验证依赖安装」时，Windows 受限进程在空目录运行 `npm ci`，报告记录退出码、日志和候选修订。选择「离线安装并构建」时，安装后运行选定的 npm 脚本并记录产物摘要。构建产物内容随临时副本清理，安装包交付和启动验收另行接入。
+
+现有可选隔离服务接口由宿主通过 `WORKBENCH_ENGINEERING_RUNNER_URL`（回环 HTTP/HTTPS）和 `WORKBENCH_ENGINEERING_RUNNER_TOKEN` 配置，支持 `GET /v1/status`、`GET /v1/jobs/:id`、幂等 `PUT /v1/jobs/:id` 和 `DELETE /v1/jobs/:id`。新任务的 `workspace` 含基线标识和文件的相对路径、SHA-256、Base64 内容。现有接口传输任务创建时的快照。
 
 **空白起步**：示例数据默认关闭，网站导航 / 收支记账 / 生活琐事 / Agent 对话首次打开都是空的，由你自己录入真实数据；清空后重启也不会「复活」。想看效果可在「设置 → 数据」里打开「示例数据」开关或点「为所有模块加载」，之后用各模块的「清空示例」删掉。`data/workbench.json` 里你之前登记的本地项目始终保留，不受任何影响。
 
@@ -138,7 +231,7 @@ DESIGN.md   完整设计文档与架构说明
 
 **可追溯与回滚**（`audit.js`）：每次写都留下写前 `before` 作为显式逆；一次事务里的多文件写任一步失败即 LIFO 全部恢复；成功后追加一条 FNV 哈希链事件（actor / tool / reason / targets / 快照引用）。撤销本身也是新事件、绝不修改旧事件。`undo_change` 撤单条，`rollback_changes` 支持 `steps` / `toSeq` / `toStable`，`mark_stable` 打稳定点，`verify_audit` 同时校验哈希链与事件正文，篡改可检出。
 
-**逃生舱**：`node scripts/rollback.js list | verify | undo <id> | steps <N> | stable | to <seq>` 完全自包含、不 require 项目任何模块 —— 即使 Agent 把源码改到窗口打不开，也能从命令行恢复文件与模块目录。
+**命令行恢复**可用 `node scripts/rollback.js list | verify | undo <id> | steps <N> | stable | to <seq>`。脚本无需启动工作台内核，会读取对应数据目录的宿主审计和快照，再恢复文件或业务数据。迁移前的安装仍可读取原目录的审计。
 
 **自定义工作台流程**：对 Agent 说「加个周报页 / 需要一段说明 / 把这几个模块组合起来 / 改这段代码」→ 模型用 `create_module / update_module / compose_modules / write_file` 直接完成，不再有「状态写死」或固定模板的硬限制，回复里带 `changeId` 便于撤销。侧边栏「模块宇宙」提供目录、依赖图、审计时间线、导出/导入备份与一键回滚。
 
@@ -150,7 +243,7 @@ DESIGN.md   完整设计文档与架构说明
 
 - 项目数据在 `data/workbench.json`，模块数据在 `data/modules/`，均属于本机状态，不提交仓库；C 盘 `~/.local-bench/` 里若还留有旧副本，只是迁移时保留的备份，应用不会再读写它。
 - 打包产物 `dist/` 体积较大，不纳入版本管理，请通过 Release 分发。
-- 「本地项目」模块以 iframe 复用旧界面：桌面版已开启 `nodeIntegrationInSubFrames` 让 preload 注入子框架，并在 `api.js` 里加了「复用父页面 WB」兜底，因此读到的是 `data/workbench.json` 里你登记的真实项目，**不是演示数据**；只有双击 HTML 的离线 Demo 模式才会显示 `demo.js` 里的模拟项目（顶栏有「演示数据」徽标）。启动 / 停止项目是**无感刷新**：后端事件由外层主框架转发进 iframe，只就地更新卡片徽标、按钮、运行概览与日志，不重建页面、不闪烁、不重置滚动。
+- 「本地项目」模块以 iframe 复用旧界面：桌面版已开启 `nodeIntegrationInSubFrames` 让 preload 注入子框架，并在 `api.js` 里加了「复用父页面 WB」兜底，因此读到的是 `data/workbench.json` 里你登记的真实项目，**不是演示数据**；只有双击 HTML 的离线 Demo 模式才会显示 `demo.js` 里的模拟项目（顶栏有「演示数据」徽标）。启动 / 停止项目是**无感刷新**：后端事件由外层主框架转发进 iframe，只就地更新卡片徽标、按钮、运行概览与日志，不重建页面、不闪烁、不重置滚动。**关闭应用时会连带关闭所有项目与终端**：`before-quit` 先阻止退出，等 `Workbench.shutdown()` 把运行中项目的整棵子进程树（Windows 用 `taskkill /T /F`）真正结束后才退出，并留有同步 `exit` 兜底；Web 服务按 Ctrl+C 停止时同样等待清理，不会留下后台 dev server 或孤立的终端窗口。
 - Demo 模式下「本地项目」为只读预览（进程与日志用模拟数据），其余模块功能完整、数据可持久化。
 - 部署 / 公网访问不在本桌面应用范畴；页面不预填任何真实隐私数据。
 

@@ -1,11 +1,11 @@
 'use strict';
 /**
- * 统一数据目录：项目根目录 data/（桌面版 / Web 版 / Demo 共用，不写用户主目录）。
+ * 业务数据目录默认在项目根目录 data/（桌面版 / Web 版共用）。
  *   data/workbench.json   旧项目数据（项目登记、分类、设置）
  *   data/modules/         可插拔模块注册表与各模块数据
  *
- * 打包成 exe 后 resources/app.asar 只读，此时退到 exe 同级目录的 data/，
- * 仍然不落在 C 盘用户目录。可用环境变量 WORKBENCH_DATA_DIR 覆盖（测试 / 自定义）。
+ * NSIS 安装版将业务数据放在独立的安装存储，免安装版沿用 exe 同级 data/。
+ * 可用环境变量 WORKBENCH_DATA_DIR 覆盖。
  *
  * 旧版本把数据放在 ~/.local-bench/ 或 Electron userData 中，启动时一次性
  * 「复制迁移」到新目录；源文件保留作为备份，不会被删除或改写。
@@ -13,19 +13,36 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { installationDirectory } = require('./control-storage');
 
 function projectRoot() {
   if (__dirname.includes('app.asar') && process.execPath) {
-    return path.dirname(process.execPath);
+    return process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
   }
   return path.resolve(__dirname, '..');
+}
+
+function sourceProjectRoot() {
+  const candidate = __dirname.includes('app.asar') ? process.env.WORKBENCH_RELEASE_TOOLCHAIN : projectRoot();
+  if (!candidate || !path.isAbsolute(candidate)) return null;
+  try {
+    const root = fs.realpathSync.native(candidate);
+    const files = ['package.json', 'core/engineering-jobs.js', 'electron/main.js', 'renderer/index.html'];
+    return files.every(file => fs.statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()) ? root : null;
+  } catch { return null; }
+}
+
+function installedStorage() {
+  if (process.platform !== 'win32' || !__dirname.includes('app.asar') || process.env.PORTABLE_EXECUTABLE_DIR) return null;
+  const install = projectRoot();
+  return fs.existsSync(path.join(install, '.local-bench-installed')) ? installationDirectory(install) : null;
 }
 
 /**
  * 用户可在设置里自选数据目录：路径写在项目根的 workbench.path.json（只存指针，不是业务数据）。
  * 优先级：环境变量 WORKBENCH_DATA_DIR > 用户选择 > 项目根 data/。
  */
-function configFile() { return path.join(projectRoot(), 'workbench.path.json'); }
+function configFile() { return path.join(installedStorage() || projectRoot(), 'workbench.path.json'); }
 function configuredDataDir() {
   try {
     const j = JSON.parse(fs.readFileSync(configFile(), 'utf8'));
@@ -35,21 +52,22 @@ function configuredDataDir() {
 function defaultDataDir() {
   return process.env.WORKBENCH_DATA_DIR
     ? path.resolve(process.env.WORKBENCH_DATA_DIR)
-    : (configuredDataDir() || path.join(projectRoot(), 'data'));
+    : (configuredDataDir() || path.join(installedStorage() || projectRoot(), 'data'));
 }
 /** 校验目录可写并记录选择；不移动、不删除任何已有数据 */
-function setDataDir(dir) {
+function setDataDir(dir, prepare) {
   const target = path.resolve(String(dir || '').trim());
   if (!path.isAbsolute(target)) throw new Error('请填写绝对路径，例如 D:\\MyDeskData');
   fs.mkdirSync(target, { recursive: true });
   const probe = path.join(target, '.wb-write-test');
   fs.writeFileSync(probe, 'ok');
   fs.unlinkSync(probe);
+  if (prepare) prepare(target);
   fs.writeFileSync(configFile(), JSON.stringify({ dataDir: target }, null, 2), 'utf8');
   return target;
 }
 /** 把当前数据复制到新目录：只补目标缺失的文件，绝不覆盖或删除 */
-function copyDataDir(fromDir, toDir) {
+function copyDataDir(fromDir, toDir, { modulesDir, skipModule } = {}) {
   const from = path.resolve(fromDir), to = path.resolve(toDir);
   if (from === to) return 0;
   let count = 0;
@@ -59,10 +77,10 @@ function copyDataDir(fromDir, toDir) {
     fs.copyFileSync(a, b); count += 1;
   };
   copyIfMissing(path.join(from, 'workbench.json'), path.join(to, 'workbench.json'));
-  const fm = path.join(from, 'modules'), tm = path.join(to, 'modules');
+  const fm = modulesDir || path.join(from, 'modules'), tm = path.join(to, 'modules');
   if (fs.existsSync(fm)) {
     fs.mkdirSync(tm, { recursive: true });
-    for (const name of fs.readdirSync(fm).filter((n) => n.endsWith('.json'))) {
+    for (const name of fs.readdirSync(fm).filter((n) => n.endsWith('.json') && (!skipModule || !skipModule(n)))) {
       copyIfMissing(path.join(fm, name), path.join(tm, name));
     }
   }
@@ -112,10 +130,11 @@ function migrateModuleData(targetDir) {
  */
 function resolveDataFile(extra = []) {
   const target = defaultDataFile();
+  const installed = installedStorage();
   try { fs.mkdirSync(defaultDataDir(), { recursive: true }); } catch (err) {
     console.error(`[workbench] 数据目录创建失败：${err.message}`);
   }
-  if (!fs.existsSync(target)) {
+  if (!installed && !fs.existsSync(target)) {
     for (const src of [...extra, ...legacyCandidates()]) {
       if (!src || !fs.existsSync(src)) continue;
       try {
@@ -127,12 +146,12 @@ function resolveDataFile(extra = []) {
       break;
     }
   }
-  migrateModuleData(defaultModulesDir());
+  if (!installed) migrateModuleData(defaultModulesDir());
   return target;
 }
 
 module.exports = {
-  projectRoot, defaultDataDir, defaultModulesDir, defaultDataFile,
+  projectRoot, sourceProjectRoot, installedStorage, defaultDataDir, defaultModulesDir, defaultDataFile,
   configFile, configuredDataDir, setDataDir, copyDataDir,
   legacyCandidates, legacyModuleDirs, migrateModuleData, resolveDataFile,
 };

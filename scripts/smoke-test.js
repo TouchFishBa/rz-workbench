@@ -74,6 +74,7 @@ async function run() {
   // ---- 3. 进程与日志 ----
   fs.writeFileSync(childFile, [
     "console.log('[child] stdout line 1');",
+    "console.log('[child] runner credentials absent:', !Object.keys(process.env).some((name) => /^WORKBENCH_ENGINEERING_RUNNER_(URL|TOKEN)$/i.test(name)));",
     "console.error('[child] stderr line 1');",
     "setInterval(() => console.log('[child] tick'), 200);",
     "process.on('SIGTERM', () => process.exit(0));",
@@ -82,12 +83,24 @@ async function run() {
   const states = [];
   pm.on('state', (s) => states.push(s.status));
   const childProject = { id: 'prj_child', name: 'child', command: `node "${childFile}"`, path: tmp };
-  const started = pm.start(childProject);
+  const fixtureKeys = ['WORKBENCH_ENGINEERING_RUNNER_URL', 'WORKBENCH_ENGINEERING_RUNNER_TOKEN'];
+  const previous = fixtureKeys.map((key) => process.env[key]);
+  let started;
+  try {
+    for (const key of fixtureKeys) process.env[key] = 'test-value';
+    started = pm.start(childProject);
+  } finally {
+    fixtureKeys.forEach((key, i) => {
+      if (previous[i] === undefined) delete process.env[key];
+      else process.env[key] = previous[i];
+    });
+  }
   assert.equal(started.ok, true);
   await wait(700);
   const lines = pm.getLogs('prj_child');
   assert.ok(lines.some((l) => l.stream === 'stdout' && l.text.includes('stdout line 1')), '应捕获 stdout');
   assert.ok(lines.some((l) => l.stream === 'stderr' && l.text.includes('stderr line 1')), '应捕获 stderr');
+  assert.ok(lines.some((l) => l.text.includes('runner credentials absent: true')), '项目进程不得继承隔离运行器凭据');
   assert.ok(lines.every((l) => l.ts && l.id && l.projectId), '日志行结构应完整');
   assert.ok(states.includes('running'), '应进入 running');
   assert.equal(pm.isRunning('prj_child'), true);
@@ -97,10 +110,20 @@ async function run() {
   assert.ok(states.includes('stopped'), '应进入 stopped');
   pm.clearLogs('prj_child');
   assert.equal(pm.getLogs('prj_child').length, 0);
-  ok('进程层：spawn / stdout+stderr 按行捕获 / 状态机 / 停止 / 清空日志');
+
+  // 退出清理：stopAll 必须等整棵进程树真的退出，而不是只把 taskkill 发出去就返回
+  pm.start({ ...childProject, id: 'prj_shutdown_a' });
+  pm.start({ ...childProject, id: 'prj_shutdown_b' });
+  await wait(350);
+  assert.equal(pm.runningIds().length, 2, '关闭前应有两个运行中项目');
+  const drained = await pm.stopAll();
+  assert.equal(drained.remaining, 0, 'stopAll 应等待所有进程退出后再返回');
+  assert.equal(pm.runningIds().length, 0, '退出后不应残留项目进程');
+  assert.ok(states.filter((s) => s === 'stopped').length >= 3, '每个进程都应进入 stopped');
+  ok('进程层：spawn / stdout+stderr 按行捕获 / 状态机 / 停止 / 清空日志 / 退出清理');
 
   // ---- 4. Workbench 门面 ----
-  const wb = new Workbench({ dataFile: path.join(tmp, 'data', 'bench.json'), bufferSize: 300 });
+  const wb = new Workbench({ dataFile: path.join(tmp, 'data', 'bench.json'), controlRoot: path.join(tmp, 'control'), bufferSize: 300 });
   const changes = [];
   wb.on('change', (s) => changes.push(s.projects.length));
   const batch = wb.batchRegister([nodeDir, pyDir, goDir, nodeDir]);
@@ -125,7 +148,7 @@ async function run() {
   await wait(800);
   assert.equal(wb.getSnapshot().projects.find((x) => x.id === created.id).status, 'stopped');
   assert.ok(changes.length > 0, '数据变化应触发 change 事件');
-  wb.shutdown();
+  await wb.shutdown();
   ok('门面：批量登记 / 去重 / 分析 / 批量归类 / 启停 / 事件广播');
 
   console.log(`\n  冒烟测试：${passed}/4 组全部通过`);

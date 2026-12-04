@@ -106,8 +106,8 @@ async function run() {
   assert.equal(legacy.registry.invoke('ledger', 'mutate', { action: 'create', payload: p }, { actor: 'agent' }).error.code,
     'CONFIRM_REQUIRED', 'legacy 模式仍要求确认');
   assert.equal(k4.permission.agentFull(), true);
-  assert.equal(k4.agent.tools().length, 26, '7 个原工具 + 19 个模块宇宙/身份工具');
-  ok('Agent 权限边界：工作区内全 CRUD / 用户权限位不可绕过 / legacy 可回落 / 26 个工具');
+  assert.equal(k4.agent.tools().length, 15, '广播 15 个工具（文件工具默认隐藏，旧名 alias 仍可执行）');
+  ok('Agent 权限边界：工作区内全 CRUD / 用户权限位不可绕过 / legacy 可回落 / 15 个工具');
 
   // ---- 5. 全局感知：依赖图、代码引用、配置清单 ----
   const k5 = kernel();
@@ -145,6 +145,7 @@ async function run() {
     }
   }
   const k7 = kernel({ fileIO: new FailingIO() });
+  const auditBase = k7.audit.verifyChain().data.length;
   const tx = k7.audit.apply({ actor: 'user', tool: 'test_tx' }, [
     { type: 'file', rel: 'scratch/first.js', before: null, after: 'A' },
     { type: 'file', rel: 'scratch/second.js', before: null, after: 'B' },
@@ -152,7 +153,7 @@ async function run() {
   assert.equal(tx.success, false);
   assert.equal(tx.error.code, 'TRANSACTION_FAILED');
   assert.equal(k7.guard.read('scratch/first.js').data, null, '第一步已 LIFO 回滚');
-  assert.equal(k7.audit.verifyChain().data.length, 2, '失败事务不写入审计链');
+  assert.equal(k7.audit.verifyChain().data.length, auditBase, '失败事务不写入审计链');
   ok('事务原子性：多文件写中途抛错 → 已执行步骤全部恢复，不留半截状态');
 
   // ---- 8. undo / rollback / 稳定点 ----
@@ -179,9 +180,12 @@ async function run() {
 
   // ---- 9. 端到端 Agent 工具链 + 越界拒绝 ----
   const k9 = kernel();
+  k9.agent.setWriteMode('auto');          // 本组测执行机制；写门控由 gating-test 专测
+  k9.settings.set('agent.devMode', true); // 端到端含写代码，打开开发者模式
   const ctx9 = {
     registry: k9.registry, datalayer: k9.datalayer, generator: k9.generator,
-    universe: k9.universe, audit: k9.audit, permission: k9.permission, guard: k9.guard, actor: 'agent',
+    universe: k9.universe, audit: k9.audit, permission: k9.permission, guard: k9.guard,
+    agent: k9.agent, settings: k9.settings, actor: 'agent',
   };
   const exec = (name, args) => WBCore.Tools.execute(name, args, ctx9);
   const made = data(exec('create_module', { kind: 'page', name: 'Agent 建的页', files: ['renderer/modules/agentmade.js'], reason: '端到端' }), 'Agent 建模块');
@@ -223,7 +227,7 @@ async function run() {
   assert.ok(cli(['verify']).includes('审计链完整'), 'CLI 可独立校验审计链');
   assert.ok(cli(['list']).includes('审计链'), 'CLI 可列出事件');
   fs.rmSync(tmp, { recursive: true, force: true });
-  ok('独立回滚 CLI：不依赖项目源码即可读审计链并校验完整性');
+  ok('独立回滚 CLI：无需启动工作台即可读旧审计链并校验完整性');
 
   // ---- 12. 前端与装配冒烟（专家铁律 10） ----
   const view = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'universe.js'), 'utf8');
@@ -232,7 +236,7 @@ async function run() {
   const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell.css'), 'utf8');
   const renderCalls = [...view.matchAll(/\brender(Scope|Attention|Stats|Modules|Graph|Audit)\(/g)].length;
   assert.equal(renderCalls, 12, '6 个渲染函数各定义 1 次 + refreshAll 各调用 1 次，无渲染函数互调');
-  assert.ok(/function refreshAll\(\)/.test(view), '存在统一刷新入口');
+  assert.ok(/function refreshAll\(/.test(view), '存在统一刷新入口');
   assert.ok(/uniExport[\s\S]*uniImport/.test(view), '首屏提供导出 / 导入备份');
   assert.ok(html.includes('core/modules/universe.js') && html.includes('modules/universe.js'), '脚本已加载');
   assert.ok(shell.includes("data-go=\"universe\"") && shell.includes("'universe'"), '侧边栏与路由入口');
@@ -246,9 +250,11 @@ async function run() {
   assert.equal(k13.universe.resolveId('navigation').data.id, 'um_sys_navigation', '业务模块 id 可解析');
   assert.equal(k13.universe.resolveId('个人网站导航').data.id, 'um_sys_navigation', '模块显示名称可解析');
   assert.equal(k13.universe.get('navigation').success, true);
+  k13.agent.setWriteMode('auto');   // 本组测改名/撤销执行机制；写门控由 gating-test 专测
   const ctx13 = {
     registry: k13.registry, datalayer: k13.datalayer, generator: k13.generator,
-    universe: k13.universe, audit: k13.audit, permission: k13.permission, guard: k13.guard, actor: 'agent',
+    universe: k13.universe, audit: k13.audit, permission: k13.permission, guard: k13.guard,
+    agent: k13.agent, settings: k13.settings, actor: 'agent',
   };
   const ex13 = (n, a) => WBCore.Tools.execute(n, a, ctx13);
   const rn = data(ex13('rename_module', { id: 'navigation', name: '网站' }), '按业务 id 改名');

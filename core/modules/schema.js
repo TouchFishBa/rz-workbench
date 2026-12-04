@@ -7,7 +7,7 @@
   const NS = (root.WBCore = root.WBCore || {});
   const E = NS.Errors, U = NS.Util;
 
-  const TYPES = ['text', 'textarea', 'number', 'enum', 'tags', 'url', 'date', 'datetime', 'boolean'];
+  const TYPES = ['text', 'textarea', 'number', 'enum', 'tags', 'url', 'date', 'datetime', 'boolean', 'image'];
   const SYSTEM_FIELDS = ['id', 'createdAt', 'updatedAt', '_sample'];
 
   /** 补全 schema 默认值 */
@@ -29,6 +29,12 @@
     s.dateField = U.str(s.dateField) || (s.fields.find((f) => f.type === 'datetime' || f.type === 'date') || {}).key || 'createdAt';
     s.amountField = U.str(s.amountField) || (s.fields.find((f) => f.type === 'number') || {}).key || '';
     s.tagField = U.str(s.tagField) || (s.fields.find((f) => f.type === 'tags') || {}).key || '';
+    // 主键/时间轴等指向的字段被删除时自动兜底，避免悬空引用（用户有权删任何字段）
+    const has = (k) => s.fields.some((f) => f.key === k);
+    if (!has(s.primary)) s.primary = (s.fields[0] && s.fields[0].key) || 'id';
+    if (!has(s.dateField) && s.dateField !== 'createdAt') s.dateField = (s.fields.find((f) => f.type === 'datetime' || f.type === 'date') || {}).key || 'createdAt';
+    if (!has(s.amountField)) s.amountField = (s.fields.find((f) => f.type === 'number') || {}).key || '';
+    if (!has(s.tagField)) s.tagField = (s.fields.find((f) => f.type === 'tags') || {}).key || '';
     s.title = U.str(s.title) || (def && def.metadata && def.metadata.name) || '记录';
     return s;
   }
@@ -62,6 +68,12 @@
       case 'url': {
         const s = U.str(v);
         if (!/^https?:\/\//i.test(s)) return { error: `${field.label}必须以 http:// 或 https:// 开头` };
+        return { value: s };
+      }
+      case 'image': {
+        const s = U.str(v);
+        if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(s)) return { error: `${field.label}必须是上传的图片` };
+        if (s.length > 2_000_000) return { error: `${field.label}图片过大，请换一张小一点的` };
         return { value: s };
       }
       case 'date':
@@ -115,7 +127,7 @@
     return key ? U.num(row[key]) : 0;
   }
   function rowText(row, schema) {
-    return schema.fields.filter((f) => f.type !== 'tags' && f.type !== 'boolean')
+    return schema.fields.filter((f) => f.type !== 'tags' && f.type !== 'boolean' && f.type !== 'image')
       .map((f) => U.str(row[f.key])).join(' ').toLowerCase();
   }
 

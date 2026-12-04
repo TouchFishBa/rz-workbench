@@ -2,7 +2,7 @@
 /* 模块管理 · 生命周期（启用/停用/卸载/升级）、权限控制、自然语言新建模块 */
 ;(function (root) {
   const UI = root.UI, U = root.WBCore.Util;
-  const TYPES = ['text', 'textarea', 'number', 'enum', 'tags', 'url', 'date', 'datetime', 'boolean'];
+  const TYPES = ['text', 'textarea', 'number', 'enum', 'tags', 'url', 'date', 'datetime', 'boolean', 'image'];
 
   async function reload(ctx) {
     await root.WorkbenchShell.loadRegistry();
@@ -36,8 +36,8 @@
         <button class="mini-btn wide" data-act="toggle" data-mid="${UI.esc(meta.id)}">${off ? '启用' : '停用'}</button>
         <button class="mini-btn wide" data-act="upgrade" data-mid="${UI.esc(meta.id)}">升级</button>
         <button class="mini-btn wide" data-act="schema" data-mid="${UI.esc(meta.id)}">查看接口</button>
-        ${m.custom ? `<button class="mini-btn wide" data-act="edit" data-mid="${UI.esc(meta.id)}">修改</button>
-          <button class="mini-btn wide danger" data-act="uninstall" data-mid="${UI.esc(meta.id)}">卸载</button>` : '<span class="hint" style="align-self:center">内置模块不可卸载</span>'}
+        <button class="mini-btn wide" data-act="edit" data-mid="${UI.esc(meta.id)}">修改</button>
+        ${m.custom ? `<button class="mini-btn wide danger" data-act="uninstall" data-mid="${UI.esc(meta.id)}">卸载</button>` : '<span class="hint" style="align-self:center">内置模块不可卸载</span>'}
       </div>
     </div>`;
   }
@@ -119,8 +119,8 @@
       async function editModule(m) {
         const fields = U.clone(m.schema.fields || []);
         const mdl = UI.modal({
-          eyebrow: '修改自定义模块', title: `修改「${m.metadata.name}」`, wide: true,
-          subtitle: '可调整名称、说明与字段；升级会自动递增版本号，已有数据保持不变。',
+          eyebrow: '修改模块', title: `修改「${m.metadata.name}」`, wide: true,
+          subtitle: '可调整名称、说明与字段（含主键/时间轴，删除后自动兜底）；升级会自动递增版本号，已有数据保持不变。',
           body: `<div class="field"><label class="field-label">模块名称</label><input class="input" id="edName" value="${UI.esc(m.metadata.name)}"></div>
             <div class="field"><label class="field-label">说明</label><input class="input" id="edDesc" value="${UI.esc(m.metadata.description)}"></div>
             <div class="section-title"><h2>字段定义</h2><button class="mini-btn wide" id="edAdd">+ 添加字段</button></div>
@@ -163,7 +163,8 @@
           UI.closeModal();
           try {
             const r = await ctx.rpc('module.modify', { moduleId: m.metadata.id, patch });
-            UI.toast('已升级', `${m.metadata.name} → v${r.version}`);
+            const ver = (r.metadata && r.metadata.version) || r.version;
+            UI.toast('已升级', ver ? `${m.metadata.name} → v${ver}` : `${m.metadata.name} 结构已更新`);
             await reload(ctx);
           } catch (err) { UI.toast('修改失败', err.message, 'error'); }
         });

@@ -1,6 +1,6 @@
 {
   "name": "local-bench",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "private": true,
   "description": "本地项目管理启动工作台 — 登记、启动、监控本机项目进程与日志",
   "main": "electron/main.js",
@@ -8,13 +8,25 @@
   "scripts": {
     "start": "electron .",
     "serve": "node server.js",
-    "test": "node scripts/smoke-test.js && node scripts/module-test.js && node scripts/universe-test.js",
+    "build:cloud": "node scripts/build-cloud.js",
+    "test:cloud": "node --experimental-transform-types --test scripts/cloud-auth-test.js scripts/cloud-workbench-test.js scripts/context-window-test.js scripts/provider-balance-test.js supabase/functions/mydesk-agent/offline.test.mjs && node scripts/cloud-backup-restore-test.js",
+    "test": "node scripts/smoke-test.js && node scripts/module-test.js && node scripts/universe-test.js && node scripts/controller-test.js && node scripts/logs-test.js && node scripts/gating-test.js && node scripts/body-test.js && npm run test:security && npm run test:engineering",
     "test:legacy": "node scripts/smoke-test.js",
     "test:modules": "node scripts/module-test.js",
+    "test:skills": "node --test scripts/skills-test.js",
     "test:universe": "node scripts/universe-test.js",
+    "test:controller": "node scripts/controller-test.js",
+    "test:logs": "node scripts/logs-test.js",
+    "test:gating": "node scripts/gating-test.js",
+    "test:body": "node scripts/body-test.js",
+    "test:security": "node scripts/workspace-security-test.js && node scripts/rpc-security-test.js && node scripts/host-control-test.js && node scripts/install-storage-test.js",
+    "test:engineering": "node scripts/engineering-jobs-test.js && node scripts/engineering-runner-test.js && node scripts/engineering-workspaces-test.js && node scripts/windows-sandbox-test.js && node scripts/local-candidate-checks-test.js && node scripts/local-project-tests-test.js && node scripts/engineering-test-repair-test.js && node scripts/accept-driver-test.js && node scripts/external-acceptance-test.js && node scripts/candidate-build-test.js && node scripts/npm-build-driver-test.js && node scripts/native-startup-test.js && node scripts/candidate-startup-test.js && node scripts/http-driver-test.js && node scripts/web-candidate-checks-test.js && node scripts/candidate-resource-checks-test.js && node scripts/engineering-migration-test.js && node scripts/candidate-docs-test.js && node scripts/version-launcher-test.js && node scripts/engineering-release-test.js",
+    "test:browser-probe": "electron scripts/browser-probe-smoke.cjs",
     "rollback": "node scripts/rollback.js",
+    "launcher": "node launcher/launch.js",
     "check": "node scripts/check-syntax.js",
     "dist": "electron-builder --win --x64",
+    "dist:production": "node scripts/build-windows-production.js",
     "dist:portable": "electron-builder --win portable --x64"
   },
   "engines": {
@@ -48,10 +60,18 @@
       "artifactName": "LOCAL-BENCH-Portable.exe"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "artifactName": "LOCAL-BENCH-Setup.exe"
     }
+  },
+  "dependencies": {
+    "js-yaml": "4.3.2",
+    "markdown-it": "14.2.0",
+    "yauzl": "3.3.1"
   }
 }

@@ -228,8 +228,12 @@ class Store {
 
   // ---------- Settings ----------
   updateSettings(patch) {
-    if (patch && (patch.theme === 'light' || patch.theme === 'dark')) {
+    if (patch && ['light', 'dark', 'kawaii', 'wild'].includes(patch.theme)) {
       this.data.settings.theme = patch.theme;
+    }
+    if (patch && patch.logBufferSize !== undefined) {
+      const n = Number(patch.logBufferSize);
+      if (Number.isInteger(n) && n >= 100 && n <= 20000) this.data.settings.logBufferSize = n;
     }
     this.save();
     return this.data.settings;

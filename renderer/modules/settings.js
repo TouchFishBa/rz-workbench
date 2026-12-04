@@ -65,6 +65,12 @@
 
   root.ModuleViews.settings = {
     async render(container, ctx) {
+      const cloud = ctx.cloud;
+      const account = root.WB.cloud;
+      const desktop = root.WB.mode === 'electron';
+      const canAccount = desktop || account?.hosted;
+      const signedIn = canAccount && account.hasSession;
+      const offlineLabel = cloud ? '停用云端模型' : '离线指令模式';
       let brain, cfg, reg, tools, profiles, identity, dataDir, conn;
       try {
         [brain, cfg, reg, tools, profiles, identity, dataDir, conn] = await Promise.all([
@@ -82,6 +88,9 @@
       } catch (err) { container.innerHTML = UI.empty('设置加载失败', err.message); return; }
       if (ctx.isStale()) return;
 
+      const devRes = cloud ? null : await ctx.rpc('settings.get', { key: 'agent.devMode' }).catch(() => null);
+      if (ctx.isStale()) return;
+      const devOn = !!(devRes && devRes.value === true);
       const seedOn = !!(reg.settings && reg.settings.seedSamples);
       const toolNames = (tools.tools || []).map((t) => t.name).join('、');
       const id = identity || { name: '小秘', avatar: '秘', avatarColor: 'c1' };
@@ -96,10 +105,11 @@
       // 状态直接随本次渲染写入 DOM，不再依赖渲染层自己的缓存 + setTimeout，
       // 避免「测试连接」写入内核缓存后重渲染又命中旧的渲染层缓存。
       const connOk = conn && conn.ok === true;
-      const activeState = !profiles.active ? '离线指令模式'
+      const untested = cloud && conn?.ok == null;
+      const activeState = !profiles.active ? offlineLabel : untested ? '连接尚未测试'
         : connOk ? '连接正常' : `连接失败：${UI.esc(String((conn && conn.error) || '').slice(0, 24))}`;
-      const activeDot = !profiles.active ? ' is-off' : (connOk ? ' is-ok' : ' is-err');
-      const activeStateClass = !profiles.active ? '' : (connOk ? ' is-ok' : ' is-err');
+      const activeStateClass = !profiles.active || untested ? '' : (connOk ? ' is-ok' : ' is-err');
+      const activeDot = activeStateClass || ' is-off';
       const profileCards = (profiles.list || []).map((p) => `
         <div class="profile-card ${p.id === profiles.active ? 'is-active' : ''}">
           <span class="profile-dot${p.id === profiles.active ? activeDot : ''}"></span>
@@ -117,20 +127,20 @@
       container.innerHTML = `
         <div class="settings-grid">
           <section class="panel">
-            <div class="panel-head"><h2>AI 大脑</h2><span class="hint">模型驱动工作台</span></div>
+            <div class="panel-head"><h2>AI 大脑</h2><span class="hint">${cloud ? '云端模型' : '本机与外部模型'}</span></div>
             <div class="panel-body">
               <div class="setting-row">
                 <div>
                   <b>${UI.esc(brain.configured ? brain.model : '未接入模型')}</b>
-                  <div class="hint">${UI.esc(brain.providerLabel)} · ${brain.configured ? `可调用 ${brain.toolCount} 个工具 · ${toolSupportText}` : '离线指令模式（只能理解固定说法）'}</div>
+                  <div class="hint">${UI.esc(brain.providerLabel)} · ${brain.configured ? `可调用 ${brain.toolCount} 个工具 · ${toolSupportText}` : cloud ? '添加模型后即可使用 Agent' : '离线指令模式（只能理解固定说法）'}</div>
                 </div>
                 <div class="setting-actions">
                   <button class="btn btn-primary" id="setModel">配置模型</button>
-                  <button class="btn btn-outline" id="setTest">测试连接</button>
+                  <button class="btn btn-outline" id="setTest" ${cloud && !brain.configured ? 'disabled' : ''}>测试连接</button>
                 </div>
               </div>
               <div class="setting-row identity-row">
-                <div><b>助理名称与头像</b><div class="hint">名字也可在对话里改；点右侧头像可上传自己的图片，点左侧色块可换回文字头像</div></div>
+                <div><b>助理名称与头像</b><div class="hint">${cloud ? '在此设备上使用。选色块或点击头像上传图片。' : '名字也可在对话里改；点右侧头像可上传自己的图片，点左侧色块可换回文字头像'}</div></div>
                 <div class="identity-edit">
                   <div class="avatar-options">${avatarOptions}</div>
                   <input class="input" id="setAgentName" maxlength="12" value="${UI.esc(id.name)}" placeholder="助理名称" aria-label="助理名称">
@@ -148,24 +158,44 @@
                 ${(profiles.list || []).length ? `
                   <div class="profile-card ${!profiles.active ? 'is-active' : ''}">
                     <span class="profile-dot is-off"></span>
-                    <div class="profile-info"><b>离线指令模式</b><div class="hint">不接入模型，只能理解固定说法</div></div>
-                    <label class="profile-switch" title="切换到离线指令模式"><input type="radio" name="activeProfile" value="__offline__" ${!profiles.active ? 'checked' : ''} aria-label="使用离线指令模式"></label>
+                    <div class="profile-info"><b>${offlineLabel}</b>${cloud ? '' : '<div class="hint">不接入模型，只能理解固定说法</div>'}</div>
+                    <label class="profile-switch" title="${offlineLabel}"><input type="radio" name="activeProfile" value="__offline__" ${!profiles.active ? 'checked' : ''} aria-label="${offlineLabel}"></label>
                     <span></span><span></span>
                   </div>` : ''}
               </div>
               ${toolWarn}
-              <div class="hint setting-note">接入外部 API 或本地部署模型后，由模型自己决定调用哪些工作台工具；点「测试连接」会顺带检测工具调用能力；对话右下角显示真实的输出速率与 token 用量。可用工具：${UI.esc(toolNames)}</div>
+              ${cloud ? `<div class="setting-row"><div><b>本机模型</b><div class="hint">在 Windows 本地工作台连接 Ollama、LM Studio、llama.cpp 或自定义 OpenAI 兼容地址。</div></div>
+                ${desktop ? '<button class="btn btn-outline" data-account-action="local">配置本机模型</button>' : ''}</div>` : ''}
+              <div class="hint setting-note">${cloud ? '可用业务工具' : '测试连接会检测本地模型的工具能力。可用工具'} ${UI.esc(toolNames)}</div>
             </div>
           </section>
 
           <section class="panel">
-            <div class="panel-head"><h2>数据</h2><span class="hint">项目根目录 data/</span></div>
+            <div class="panel-head"><h2>${canAccount ? '数据与账号' : '数据'}</h2><span class="hint">${cloud ? 'Supabase 云端' : '本地工作台'}</span></div>
             <div class="panel-body">
+              ${canAccount ? `<div class="setting-row">
+                <div><b>云端账号</b><div class="hint">${signedIn ? UI.esc(account.user.email || account.user.id) : '登录后可以使用云端工作台'}</div></div>
+                <div class="setting-actions">
+                  ${signedIn ? `${desktop ? `<button class="btn btn-outline" data-account-action="${cloud ? 'local' : 'cloud'}">${cloud ? '切换到本地工作台' : '切换到云端工作台'}</button>` : ''}
+                    <button class="btn btn-outline" data-account-action="logout">退出云端账号</button>`
+                  : '<button class="btn btn-outline" data-account-action="login">登录云端</button>'}
+                </div>
+              </div>` : ''}
+              ${signedIn ? `<div class="setting-row">
+                <div><b>云端数据迁移</b><div class="hint">选择内容并预览，确认后导入当前账号。</div></div>
+                <div class="setting-actions">
+                  ${desktop ? '<button class="btn btn-outline" data-account-action="read-local">从此设备导入</button>' : ''}
+                  <button class="btn btn-outline" data-account-action="choose-file">从 JSON 导入云端</button>
+                  <button class="btn btn-outline" data-account-action="export">导出云端 JSON</button>
+                </div>
+              </div>` : ''}
+              ${cloud ? '' : `
               <div class="setting-row">
                 <div><b>备份与恢复</b><div class="hint">导出全部模块的 JSON 快照，或从备份恢复</div></div>
                 <div class="setting-actions">
                   <button class="btn btn-outline" id="setExport">导出 JSON</button>
                   <button class="btn btn-outline" id="setImport">导入恢复</button>
+                  ${desktop ? '<button class="btn btn-outline" data-account-action="choose-local">恢复云端备份</button>' : ''}
                 </div>
               </div>
               <div class="setting-row">
@@ -177,32 +207,83 @@
                 <div><button class="btn btn-outline" id="setSeedAll">为所有模块加载</button></div>
               </div>
               <div class="setting-row">
+                <div><b>开发者模式</b><div class="hint">向 Agent 开放源码文件的读取、局部修改、写入和删除工具</div></div>
+                <div><label class="setting-switch"><input type="checkbox" id="setDevMode" ${devOn ? 'checked' : ''}> 允许改代码</label></div>
+              </div>`}
+              <div class="setting-row">
                 <div><b>对话历史</b><div class="hint">只清空 Agent 对话，不影响模块数据</div></div>
                 <div><button class="btn btn-outline" id="setClear">清空对话</button></div>
               </div>
             </div>
           </section>
 
+          <section id="skillsSettings" class="panel settings-wide" hidden>
+            <div class="panel-head"><h2>Skill</h2><span class="hint" data-skill-count></span></div>
+            <div class="panel-body">
+              <div class="setting-row">
+                <div class="skill-info"><b>脚本工作区</b><div class="hint" data-skill-workspace></div><div class="hint" data-skill-runtimes></div></div>
+                <button class="btn btn-outline" data-action="workspace">选择文件夹</button>
+              </div>
+              <div class="engineering-actions">
+                <button class="btn btn-outline" data-action="github">从 GitHub 安装</button>
+                <button class="btn btn-outline" data-action="folder">从文件夹安装</button>
+                <button class="btn btn-outline" data-action="zip">从 ZIP 安装</button>
+                <span class="hint" data-skill-status role="status"></span>
+              </div>
+              <div data-skill-list></div>
+              <div class="engineering-actions" data-skill-pages hidden>
+                <button class="btn btn-outline" data-action="previous">上一页</button><span data-page-label></span>
+                <button class="btn btn-outline" data-action="next">下一页</button>
+              </div>
+            </div>
+          </section>
           <section class="panel settings-wide">
             <div class="panel-head"><h2>外观与运行</h2></div>
             <div class="panel-body">
               <div class="setting-row">
-                <div><b>主题</b><div class="hint">浅色 / 深色</div></div>
-                <div><button class="btn btn-outline" id="setTheme">切换主题</button></div>
+                <div><b>主题</b><div class="hint">四套皮肤，切换后即时生效</div></div>
+                <div id="themeSelectHost"></div>
+              </div>
+              <div class="theme-strip">
+                <div class="theme-strip-art" aria-hidden="true">
+                  <svg data-skin="light" viewBox="0 0 76 76"><rect x="8" y="8" width="60" height="60" rx="8" fill="#FFF3DF" stroke="#2A231E" stroke-opacity=".18"/><rect x="20" y="20" width="36" height="36" rx="6" fill="#F2683C"/><path d="M30 50V27h10a7 7 0 0 1 0 14H30m10 0 8 9" stroke="#FFF3DF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+                  <svg data-skin="dark" viewBox="0 0 76 76"><rect x="8" y="8" width="60" height="60" rx="8" fill="#252A32"/><path d="M44 20a20 20 0 1 0 12 34 22 22 0 0 1-12-34z" fill="#E8E2D6"/><circle cx="24" cy="24" r="2" fill="#8BA0B8"/><circle cx="54" cy="50" r="2" fill="#8BA0B8"/><circle cx="20" cy="52" r="1.5" fill="#8BA0B8"/></svg>
+                  <svg data-skin="kawaii" viewBox="0 0 76 76"><circle cx="20" cy="26" r="11" fill="#F6A8C8"/><circle cx="56" cy="26" r="11" fill="#F6A8C8"/><path d="M12 62c-8 0-10-11-2-14 1-9 12-11 16-4 5-9 18-8 21 1 8-3 13 4 10 10 5 5 1 9-6 9H16z" fill="#FFF8F2" opacity=".9"/><ellipse cx="38" cy="42" rx="27" ry="24" fill="#FFE7C2"/><circle cx="21" cy="50" r="5" fill="#F6A8C8" opacity=".8"/><circle cx="55" cy="50" r="5" fill="#F6A8C8" opacity=".8"/><path d="m29 40 2 4 4 2-4 2-2 4-2-4-4-2 4-2z" fill="#8E2E55"/><path d="m47 40 2 4 4 2-4 2-2 4-2-4-4-2 4-2z" fill="#8E2E55"/><path d="M34 51q4 5 8 0" stroke="#8E2E55" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+                  <svg data-skin="wild" viewBox="0 0 76 76"><rect x="4" y="4" width="68" height="68" fill="#0F1610"/><circle cx="56" cy="20" r="9" fill="#D7BA7D"/><path d="M4 52 22 34 34 46 48 30 72 52Z" fill="#3E4938"/><path d="M4 62 20 48 34 60 50 44 72 58v18H4Z" fill="#1F2A20"/><path d="M20 50c0-4 3-7 9-7h12c5 0 8 3 8 6v3h-3l-1 9h-3l-1-8H30l-1 8h-3l-1-9h-5z" fill="#EEEBE4"/><path d="M46 46 50 34l4-1 1 4-4 10z" fill="#EEEBE4"/><path d="M51 33c-2-5-1-9 1-12M51 28c-3-3-4-6-3-9M53 27c3-3 5-6 5-9" stroke="#EEEBE4" stroke-width="1.6" stroke-linecap="round"/></svg>
+                </div>
+                <div class="theme-strip-copy">
+                  <b class="theme-strip-text">
+                    <span data-skin="light">纸墨 · 浅色</span><span data-skin="dark">墨夜 · 深色</span>
+                    <span data-skin="kawaii">糖霜午睡 · Candy Nap</span><span data-skin="wild">雾林标本 · Field Notes</span>
+                  </b>
+                  <div class="hint theme-strip-text">
+                    <span data-skin="light">暖纸色工业工作台，信息密度优先。</span>
+                    <span data-skin="dark">冷墨控制台，更亮的分层表面而非反色。</span>
+                    <span data-skin="kawaii">奶油小兽、棉花糖云与糖霜渐变，圆润柔和的治愈感。</span>
+                    <span data-skin="wild">侧身鹿、层叠山脊与蕨叶线稿，克制的自然史图鉴。</span>
+                  </div>
+                </div>
+                <div class="theme-strip-swatches" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
               </div>
               <div class="setting-row">
-                <div><b>运行状态</b><div class="hint">模块与数据存储位置可在下方更改</div></div>
-                <div><span class="tag">${UI.esc(root.WB.mode)}</span> <span class="tag">${reg.enabled} 个模块</span></div>
+                <div><b>运行状态</b></div>
+                <div><span class="tag">${cloud ? '云端工作台' : desktop ? 'Windows 本地工作台' : UI.esc(root.WB.mode)}</span> <span class="tag">${reg.enabled} 个模块</span></div>
               </div>
-              <div class="setting-row data-dir-row">
+              ${cloud ? '' : `<div class="setting-row data-dir-row">
                 <div><b>数据目录</b><div class="hint">${dirLine}</div></div>
                 <div><button class="btn btn-outline" id="setDataDir" ${dataDir.supported && !dataDir.locked ? '' : 'disabled'}>更改…</button></div>
-              </div>
+              </div>`}
             </div>
           </section>
         </div>`;
 
       const on = (id, fn) => { const el = container.querySelector(id); if (el) el.addEventListener('click', fn); };
+      container.querySelectorAll('[data-account-action]').forEach(button => button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { await root.CloudAccount.settingsAction(button.dataset.accountAction); }
+        catch (err) { UI.toast('操作失败', err.message, 'error'); }
+        finally { button.disabled = false; }
+      }));
 
       // 助理名称与头像：右侧大框就是头像预览，点击可上传图片
       let pickedColor = curColor;
@@ -248,7 +329,7 @@
       container.querySelectorAll('input[name="activeProfile"]').forEach((r) => {
         r.addEventListener('change', async () => {
           if (!r.checked) return;
-          const label = r.value === '__offline__' ? '离线指令模式' : r.closest('.profile-card').querySelector('b').textContent;
+          const label = r.value === '__offline__' ? offlineLabel : r.closest('.profile-card').querySelector('b').textContent;
           try {
             await ctx.rpc('agent.profile.select', { id: r.value });
             UI.toast('已切换模型', label);
@@ -308,11 +389,14 @@
         try {
           // 全新默认模板：不预填当前配置，保存后作为一份新配置加入列表
           const DEF = (root.WBCore && root.WBCore.LLM && root.WBCore.LLM.DEFAULT) || {};
+          const provider = cloud ? cfg.providers[0] : null;
+          if (cloud && !provider) throw new Error('云端模型服务暂不可用，请稍后重试。');
           const fresh = {
             isNew: true,
-            config: Object.assign({}, DEF, { provider: 'openai', apiKey: '', model: '' }),
+            config: Object.assign({}, DEF, { provider: provider?.value || 'openai', baseUrl: provider?.baseUrl || DEF.baseUrl,
+              apiKey: '', model: provider?.defaultModel || '', ...(cloud ? { maxTokens: 3000, maxToolRounds: 5 } : {}) }),
             describe: { provider: 'openai', providerLabel: '新配置', configured: false, model: '', toolCalling: true, maxToolRounds: 6 },
-            providers: cfg.providers, tools: cfg.tools,
+            providers: cfg.providers, tools: cfg.tools, balanceKeyAvailable: cfg.balanceKeyAvailable,
           };
           const config = await root.openModelConfig(ctx, fresh);
           if (!config) return;
@@ -337,14 +421,35 @@
       });
       on('#setExport', () => root.WorkbenchShell.exportAll());
       on('#setImport', () => root.WorkbenchShell.importAll());
-      on('#setTheme', () => root.WorkbenchShell.toggleTheme());
+
+      // 主题下拉：四套皮肤即时切换；菜单本身也跟随当前皮肤变形（见 theme-skins.css）
+      UI.closeSelectMenus();
+      UI.selectMenu(container.querySelector('#themeSelectHost'), {
+        id: 'themeSelect', className: 'is-pill theme-pick',
+        ariaLabel: '选择界面主题', align: 'right',
+        options: [
+          { value: 'light', label: '纸墨 · 浅色', hint: '暖纸色工业工作台' },
+          { value: 'dark', label: '墨夜 · 深色', hint: '冷墨控制台' },
+          { value: 'kawaii', label: '糖霜午睡 · 可爱', hint: '粉彩渐变与圆润小兽' },
+          { value: 'wild', label: '雾林标本 · 自然图鉴', hint: '雾林山脊与复古动物图鉴' },
+        ],
+        value: (root.WorkbenchShell.state && root.WorkbenchShell.state.theme) || 'light',
+        onSelect: (v) => root.WorkbenchShell.setTheme(v),
+      });
 
       const seed = container.querySelector('#setSeed');
-      seed.addEventListener('change', async () => {
+      seed?.addEventListener('change', async () => {
         try {
           await ctx.rpc('registry.seedSamples', { enabled: seed.checked });
           UI.toast('设置已保存', seed.checked ? '新模块会自动加载示例数据' : '工作台保持空白');
         } catch (err) { seed.checked = !seed.checked; UI.toast('保存失败', err.message, 'error'); }
+      });
+      const dev = container.querySelector('#setDevMode');
+      dev?.addEventListener('change', async () => {
+        try {
+          await ctx.rpc('settings.set', { key: 'agent.devMode', value: dev.checked });
+          UI.toast('设置已保存', dev.checked ? 'Agent 现在可以读写工作区代码文件' : '代码文件工具已重新隐藏');
+        } catch (err) { dev.checked = !dev.checked; UI.toast('保存失败', err.message, 'error'); }
       });
       on('#setSeedAll', async () => {
         const yes = await UI.confirm('加载示例数据？', '会为每个模块追加几条带「示例」标记的记录，之后可随时清空；你自己录入的数据不会被覆盖。', { yes: '加载' });
@@ -358,6 +463,7 @@
         await root.WorkbenchShell.loadRegistry();
         ctx.refresh();
       });
+      void root.mountSkills?.(container.querySelector('#skillsSettings'), ctx);
       on('#setClear', async () => {
         const yes = await UI.confirm('清空对话历史？', '将删除 Agent 的所有对话记录，各模块数据不受影响。', { danger: true, yes: '清空' });
         if (!yes) return;

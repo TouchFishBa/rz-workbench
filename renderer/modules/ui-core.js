@@ -38,7 +38,6 @@
     gamepad: '<rect x="2.3" y="6.5" width="15.4" height="8" rx="3"/><path d="M6.3 9v3.2M4.7 10.6h3.2M13.4 9.8v.2M15 12v.2"/>',
     film: '<rect x="2.5" y="3.8" width="15" height="12.4" rx="1.4"/><path d="M6.2 3.8v12.4M13.8 3.8v12.4M2.5 10h15"/>',
     image: '<rect x="2.5" y="3.5" width="15" height="13" rx="2"/><circle cx="7" cy="8" r="1.4"/><path d="m3.5 14 4.2-4 3 2.7 2.6-2.3 3.2 3.6"/>',
-    copy: '<rect x="7.5" y="7.5" width="10" height="10" rx="2"/><path d="M15 7.5V5.8a2 2 0 0 0-2-2H5.8a2 2 0 0 0-2 2V13a2 2 0 0 0 2 2h1.7"/>',
     activity: '<path d="M2.5 10h3l2-5 3.4 10 2.2-5h4.4"/>',
     list: '<path d="M7 5.5h10M7 10h10M7 14.5h10M3.4 5.5h.2M3.4 10h.2M3.4 14.5h.2"/>',
     shield: '<path d="M10 2.6 16 5v4.4c0 3.6-2.4 6.2-6 8-3.6-1.8-6-4.4-6-8V5z"/><path d="m7.5 10 1.8 1.8 3.4-3.6"/>',
@@ -169,13 +168,71 @@
     else if (f.type === 'tags') ctrl = `<input class="input" id="f_${esc(f.key)}" data-field="${esc(f.key)}" value="${esc(Array.isArray(v) ? v.join(', ') : v)}" placeholder="${esc(f.placeholder || '多个用逗号分隔')}">`;
     else if (f.type === 'date' || f.type === 'datetime') ctrl = `<input class="input" type="datetime-local" id="f_${esc(f.key)}" data-field="${esc(f.key)}" value="${esc(toInput(v))}">`;
     else if (f.type === 'number') ctrl = `<input class="input" type="number" step="any" inputmode="decimal" id="f_${esc(f.key)}" data-field="${esc(f.key)}" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}">`;
+    else if (f.type === 'image') ctrl = `
+      <div class="image-field">
+        <input type="hidden" id="f_${esc(f.key)}" data-field="${esc(f.key)}" value="${esc(v)}">
+        <div class="image-slot" data-image-slot>${v ? `<img src="${esc(v)}" alt="${esc(f.label)}">` : '<span>未上传</span>'}</div>
+        <div class="image-actions">
+          <button type="button" class="btn btn-outline" data-image-pick>${v ? '更换照片' : '上传照片'}</button>
+          <button type="button" class="btn btn-outline" data-image-clear ${v ? '' : 'hidden'}>移除</button>
+        </div>
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-image-file>
+      </div>`;
     else ctrl = `<input class="input" type="${f.type === 'url' ? 'url' : 'text'}" id="f_${esc(f.key)}" data-field="${esc(f.key)}" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}">`;
-    return `<div class="field">${label}${ctrl}${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}</div>`;
+    const half = ['enum', 'date', 'datetime', 'number', 'boolean'].includes(f.type);
+    return `<div class="field ${half ? 'field-half' : 'field-full'}">${label}${ctrl}${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}</div>`;
   }
-  /** schema 驱动的表单 HTML */
+  /** schema 驱动的表单 HTML：短字段（选项/日期/数字）半宽并排，长字段整行 */
   function form(schema, values) {
     const v = values || {};
-    return `<form id="wbForm" autocomplete="off">${schema.fields.map((f) => fieldInput(f, v[f.key])).join('')}</form>`;
+    return `<form id="wbForm" class="form-grid" autocomplete="off">${schema.fields.map((f) => fieldInput(f, v[f.key])).join('')}</form>`;
+  }
+  /** 照片字段：选择文件→压缩成 dataURL 写入隐藏 input，collect() 按普通字段收集 */
+  function bindImageFields(box) {
+    box.querySelectorAll('.image-field').forEach((wrap) => {
+      const hidden = wrap.querySelector('[data-field]');
+      const slot = wrap.querySelector('[data-image-slot]');
+      const pick = wrap.querySelector('[data-image-pick]');
+      const clear = wrap.querySelector('[data-image-clear]');
+      const file = wrap.querySelector('[data-image-file]');
+      const paint = () => {
+        const v = hidden.value;
+        slot.innerHTML = v ? `<img src="${esc(v)}" alt="">` : '<span>未上传</span>';
+        pick.textContent = v ? '更换照片' : '上传照片';
+        clear.hidden = !v;
+      };
+      pick.addEventListener('click', () => file.click());
+      clear.addEventListener('click', () => { hidden.value = ''; paint(); });
+      file.addEventListener('change', () => {
+        const f = file.files && file.files[0];
+        file.value = '';
+        if (!f) return;
+        compressImageFile(f, (data) => { hidden.value = data; paint(); });
+      });
+    });
+  }
+  function compressImageFile(file, done) {
+    if (!file || !/^image\//.test(file.type)) { toast('格式不支持', '请选择 PNG / JPG / WebP / GIF 图片', 'error'); return; }
+    if (file.size > 12 * 1024 * 1024) { toast('图片太大', '请选择 12MB 以内的图片', 'error'); return; }
+    const reader = new FileReader();
+    reader.onerror = () => toast('读取失败', '无法读取这张图片', 'error');
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => toast('读取失败', '这张图片无法解析', 'error');
+      img.onload = () => {
+        const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.width * scale));
+        cv.height = Math.max(1, Math.round(img.height * scale));
+        const c2 = cv.getContext('2d');
+        c2.fillStyle = '#ffffff';
+        c2.fillRect(0, 0, cv.width, cv.height);
+        c2.drawImage(img, 0, 0, cv.width, cv.height);
+        done(cv.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
   }
   /** 从表单收集 payload，按 schema 类型还原 */
   function collect(box, schema) {
@@ -203,13 +260,22 @@
         onClose: () => resolve(null),
       });
       m.foot.querySelector('[data-no]').addEventListener('click', () => { modalCloser = null; closeModal(); resolve(null); });
-      m.foot.querySelector('[data-yes]').addEventListener('click', () => {
+      const save = m.foot.querySelector('[data-yes]');
+      save.addEventListener('click', async () => {
         const payload = collect(m.body, schema);
         const missing = schema.fields.filter((f) => f.required && !f.autoNow && (payload[f.key] === '' || payload[f.key] === undefined || payload[f.key] === null));
         if (missing.length) { toast('还差一点', `请填写：${missing.map((f) => f.label).join('、')}`, 'error'); return; }
+        if (o.onSave) {
+          save.disabled = true;
+          try { await o.onSave(payload); }
+          catch (err) { toast('未保存', err.message, 'error'); return; }
+          finally { save.disabled = false; }
+          if (!save.isConnected || document.getElementById('modalRoot').hidden) return;
+        }
         modalCloser = null; closeModal(); resolve(payload);
       });
-      const first = m.body.querySelector('input, textarea, select');
+      bindImageFields(m.body);
+      const first = m.body.querySelector('input:not([type=hidden]), textarea, select');
       if (first) setTimeout(() => first.focus(), 30);
     });
   }
@@ -260,10 +326,16 @@
   }
   function shortLabel(s, max) { const t = String(s); return t.length > (max || 8) ? t.slice(-max) : t; }
 
-  /** 分组柱状图：收入（绿）/ 支出（红） */
+  /** 柱顶金额：图例已标注「单位：¥」，这里只留紧凑数字，避免窄柱标签互相压叠 */
+  function compactAmount(v) {
+    const n = U.num(v);
+    return n ? n.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '';
+  }
+
+  /** 分组柱状图：收入（绿）/ 支出（红），每根非零柱子的正上方显示金额 */
   function chartBar(series) {
     const list = (series || []).slice(-12);
-    const W = 640, H = 220, L = 52, R = 12, T = 16, B = 34;
+    const W = 640, H = 232, L = 52, R = 12, T = 28, B = 34;
     const iw = W - L - R, ih = H - T - B;
     if (!list.length) return `<div class="chart-legend">暂无数据</div>`;
     const max = niceMax(Math.max(1, ...list.map((d) => Math.max(U.num(d.income), U.num(d.expense)))));
@@ -278,8 +350,13 @@
     list.forEach((d, i) => {
       const cx = L + step * i + step / 2;
       const inc = U.num(d.income), exp = U.num(d.expense);
+      const incX = cx - bw - 2 + bw / 2, expX = cx + 2 + bw / 2;
       bars += `<rect x="${cx - bw - 2}" y="${y(inc)}" width="${bw}" height="${Math.max(0, T + ih - y(inc))}" rx="2" style="fill:var(--ok)" opacity=".88"><title>${esc(d.label)} 收入 ${fmtMoney(inc)}</title></rect>`;
       bars += `<rect x="${cx + 2}" y="${y(exp)}" width="${bw}" height="${Math.max(0, T + ih - y(exp))}" rx="2" style="fill:var(--err)" opacity=".88"><title>${esc(d.label)} 支出 ${fmtMoney(exp)}</title></rect>`;
+      // 同一分组两根柱都有金额时，收入标签上移一行，避免窄分组下两个数字重叠
+      const both = inc > 0 && exp > 0;
+      if (inc > 0) bars += `<text class="chart-value" x="${incX}" y="${y(inc) - (both ? 17 : 6)}" text-anchor="middle" style="fill:var(--ok)">${esc(compactAmount(inc))}</text>`;
+      if (exp > 0) bars += `<text class="chart-value" x="${expX}" y="${y(exp) - 6}" text-anchor="middle" style="fill:var(--err)">${esc(compactAmount(exp))}</text>`;
       const lbl = shortLabel(d.label, 6);
       bars += `<text class="chart-label" x="${cx}" y="${H - 12}" text-anchor="middle">${esc(lbl)}</text>`;
     });
@@ -287,52 +364,46 @@
       <div class="chart-legend"><span><i style="background:var(--ok)"></i>收入</span><span><i style="background:var(--err)"></i>支出</span><span>单位：¥</span></div>`;
   }
 
-  /** 饼图：支出分类构成（带图例） */
+  /** 双环形图：收入分类（左）/ 支出分类（右）。与柱状图共用 640×232 视口，保证两栏组件平齐 */
   function chartPie(categories) {
-    const data = (categories || []).map((c) => ({ label: c.label || c.key, value: U.num(c.expense !== undefined ? c.expense : c.value) }))
-      .filter((c) => c.value > 0).sort((a, b) => b.value - a.value).slice(0, 8);
-    const total = data.reduce((n, c) => n + c.value, 0);
-    if (!total) return `<div class="chart-legend">暂无支出数据</div>`;
-    const cx = 110, cy = 110, r = 84, ir = 46;
-    let a0 = -Math.PI / 2, paths = '';
-    data.forEach((d, i) => {
-      const a1 = a0 + (d.value / total) * Math.PI * 2;
-      const large = a1 - a0 > Math.PI ? 1 : 0;
-      const p = (a, rr) => `${(cx + rr * Math.cos(a)).toFixed(2)} ${(cy + rr * Math.sin(a)).toFixed(2)}`;
-      paths += `<path d="M ${p(a0, r)} A ${r} ${r} 0 ${large} 1 ${p(a1, r)} L ${p(a1, ir)} A ${ir} ${ir} 0 ${large} 0 ${p(a0, ir)} Z" style="fill:${PALETTE[i % PALETTE.length]}" opacity=".9"><title>${esc(d.label)} ${fmtMoney(d.value)}（${((d.value / total) * 100).toFixed(1)}%）</title></path>`;
-      a0 = a1;
-    });
-    const legend = data.map((d, i) => `<span><i style="background:${PALETTE[i % PALETTE.length]}"></i>${esc(d.label)} ${fmtMoney(d.value)} · ${((d.value / total) * 100).toFixed(0)}%</span>`).join('');
-    return `<svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-label="支出分类饼图" style="max-width:220px;margin:0 auto">${paths}<text x="${cx}" y="${cy - 3}" text-anchor="middle" class="chart-label">合计支出</text><text x="${cx}" y="${cy + 15}" text-anchor="middle" style="fill:var(--text);font:700 15px var(--font-mono)">${esc(fmtMoney(total))}</text></svg><div class="chart-legend">${legend}</div>`;
+    const all = categories || [];
+    const W = 640, H = 232, cy = 120, r = 74, ir = 40;
+    const PIE_INCOME = ['var(--ok)', 'var(--info)', 'var(--accent)', 'var(--warn)', 'var(--text-2)', 'var(--text-3)'];
+    const PIE_EXPENSE = ['var(--err)', 'var(--accent)', 'var(--warn)', 'var(--info)', 'var(--text-2)', 'var(--text-3)'];
+    const donut = (field, cx, heading, color, emptyText, palette) => {
+      const data = all.map((c) => ({ label: c.label || c.key, value: U.num(c[field]) }))
+        .filter((c) => c.value > 0).sort((a, b) => b.value - a.value).slice(0, 6);
+      const total = data.reduce((n, c) => n + c.value, 0);
+      const head = `<text class="chart-label" x="${cx}" y="24" text-anchor="middle" style="font-weight:700">${heading}</text>`;
+      if (!total) {
+        return { svg: `${head}<circle cx="${cx}" cy="${cy}" r="${(r + ir) / 2}" style="fill:none;stroke:var(--border)" stroke-width="${r - ir}" opacity=".45"/><text class="chart-label" x="${cx}" y="${cy + 4}" text-anchor="middle">${emptyText}</text>`, legend: '' };
+      }
+      let paths = '';
+      if (data.length === 1) {
+        // 单一分类占 100% 时弧线会退化，直接用描边圆环画满
+        paths = `<circle cx="${cx}" cy="${cy}" r="${(r + ir) / 2}" style="fill:none;stroke:${palette[0]}" stroke-width="${r - ir}" opacity=".9"><title>${esc(data[0].label)} ${fmtMoney(total)}（100%）</title></circle>`;
+      } else {
+        let a0 = -Math.PI / 2;
+        data.forEach((c, i) => {
+          const a1 = a0 + (c.value / total) * Math.PI * 2;
+          const large = a1 - a0 > Math.PI ? 1 : 0;
+          const p = (a, rr) => `${(cx + rr * Math.cos(a)).toFixed(2)} ${(cy + rr * Math.sin(a)).toFixed(2)}`;
+          paths += `<path d="M ${p(a0, r)} A ${r} ${r} 0 ${large} 1 ${p(a1, r)} L ${p(a1, ir)} A ${ir} ${ir} 0 ${large} 0 ${p(a0, ir)} Z" style="fill:${palette[i % palette.length]}" opacity=".9"><title>${esc(c.label)} ${fmtMoney(c.value)}（${((c.value / total) * 100).toFixed(1)}%）</title></path>`;
+          a0 = a1;
+        });
+      }
+      return {
+        svg: `${head}${paths}<text x="${cx}" y="${cy - 3}" text-anchor="middle" class="chart-label">合计${field === 'income' ? '收入' : '支出'}</text><text x="${cx}" y="${cy + 16}" text-anchor="middle" style="fill:${color};font:700 15px var(--font-mono)">${esc(fmtMoney(total))}</text>`,
+        legend: data.map((c, i) => `<span><i style="background:${palette[i % palette.length]}"></i>${esc(c.label)} ${fmtMoney(c.value)} · ${((c.value / total) * 100).toFixed(0)}%</span>`).join(''),
+      };
+    };
+    const inc = donut('income', 172, '收入分类', 'var(--ok)', '暂无收入', PIE_INCOME);
+    const exp = donut('expense', 468, '支出分类', 'var(--err)', '暂无支出', PIE_EXPENSE);
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="收入与支出分类环形图">${inc.svg}${exp.svg}</svg>
+      <div class="chart-legend"><span class="legend-lead" style="color:var(--ok)">收入</span>${inc.legend || '<span>暂无收入</span>'}<span class="legend-lead" style="color:var(--err)">支出</span>${exp.legend || '<span>暂无支出</span>'}<span>单位：¥</span></div>`;
   }
 
-  /** 折线图：收入 / 支出 / 结余趋势 */
-  function chartLine(series, field) {
-    const key = field || 'balance';
-    const list = (series || []).slice(-14);
-    if (list.length < 1) return `<div class="chart-legend">暂无数据</div>`;
-    const W = 640, H = 210, L = 52, R = 14, T = 16, B = 32;
-    const iw = W - L - R, ih = H - T - B;
-    const vals = list.map((d) => U.num(d[key]));
-    const rawMax = Math.max(...vals, 0), rawMin = Math.min(...vals, 0);
-    const max = niceMax(Math.max(1, rawMax)), min = rawMin < 0 ? -niceMax(Math.abs(rawMin)) : 0;
-    const y = (v) => T + ih - ((U.num(v) - min) / (max - min || 1)) * ih;
-    const x = (i) => L + (list.length === 1 ? iw / 2 : (iw / (list.length - 1)) * i);
-    let grid = '';
-    for (let i = 0; i <= 4; i++) {
-      const gy = T + (ih / 4) * i, v = max - ((max - min) / 4) * i;
-      grid += `<line class="chart-gridline" x1="${L}" y1="${gy}" x2="${W - R}" y2="${gy}"/><text class="chart-label" x="${L - 6}" y="${gy + 3}" text-anchor="end">${Math.round(v)}</text>`;
-    }
-    const zeroY = y(0);
-    const pts = list.map((d, i) => `${x(i).toFixed(1)},${y(d[key]).toFixed(1)}`).join(' ');
-    const area = `M ${x(0).toFixed(1)},${zeroY.toFixed(1)} L ${pts.replace(/ /g, ' L ')} L ${x(list.length - 1).toFixed(1)},${zeroY.toFixed(1)} Z`;
-    const color = key === 'balance' ? 'var(--accent)' : key === 'income' ? 'var(--ok)' : 'var(--err)';
-    const dots = list.map((d, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(d[key]).toFixed(1)}" r="3" style="fill:${color}"><title>${esc(d.label)} ${fmtMoney(d[key])}</title></circle>`).join('');
-    const labels = list.map((d, i) => (list.length <= 8 || i % Math.ceil(list.length / 8) === 0)
-      ? `<text class="chart-label" x="${x(i).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(shortLabel(d.label, 6))}</text>` : '').join('');
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="收支趋势折线图">${grid}<line class="chart-axis" x1="${L}" y1="${zeroY}" x2="${W - R}" y2="${zeroY}"/><path d="${area}" style="fill:${color}" opacity=".10"/><polyline points="${pts}" style="fill:none;stroke:${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>${dots}${labels}</svg>
-      <div class="chart-legend"><span><i style="background:${color}"></i>${key === 'balance' ? '结余' : key === 'income' ? '收入' : '支出'}趋势</span><span>单位：¥</span></div>`;
-  }
+  /* 折线趋势图已按用户反馈移除：结余曲线信息量低，柱状图柱顶金额已直接给出关键数值 */
 
   /* ============================================================
    * 主题化下拉菜单：替代原生 <select>，避免操作系统绘制的蓝色高亮弹层。
@@ -477,7 +548,7 @@
     form, formModal, fieldInput, collect, toInput, download, pickFile, csv,
     empty, tagRow, debounce, selectMenu, closeSelectMenus,
     avatarPresets: () => AVATAR_PRESETS.map((x) => ({ ...x })),
-    charts: { bar: chartBar, pie: chartPie, line: chartLine, palette: PALETTE },
+    charts: { bar: chartBar, pie: chartPie, palette: PALETTE },
   };
   root.UI = UI;
   root.ModuleViews = root.ModuleViews || {};

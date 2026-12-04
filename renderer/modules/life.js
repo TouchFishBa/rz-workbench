@@ -46,10 +46,10 @@
         if (f.search) params.search = f.search;
         if (f.tag) params.tags = f.tag;
         const r = await ctx.rpc('module.query', { moduleId: mid, params });
-        const all = await ctx.rpc('module.query', { moduleId: mid, params: { limit: 10000 } });
+        const all = r.allTags ? null : await ctx.rpc('module.query', { moduleId: mid, params: { limit: 10000 } });
         if (ctx.isStale()) return;
         items = r.items || [];
-        const tags = r.allTags || U.unique((all.items || []).flatMap((x) => U.splitTags(x.tags))).sort();
+        const tags = r.allTags || U.unique((all?.items || []).flatMap((x) => U.splitTags(x.tags))).sort();
         container.querySelector('#lifeTags').innerHTML = `<button class="${f.tag ? '' : 'is-active'}" data-tag="">全部标签</button>` +
           tags.map((t) => `<button class="${f.tag === t ? 'is-active' : ''}" data-tag="${UI.esc(t)}">${UI.esc(t)}</button>`).join('');
         container.querySelector('#lifeTags').querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => { f.tag = b.dataset.tag; load(); }));
@@ -67,7 +67,7 @@
           const item = items.find((x) => x.id === b.dataset.del);
           const yes = await UI.confirm('删除这条事件？', `将删除「<strong>${UI.esc(item.title)}</strong>」，无法撤销。`, { danger: true, yes: '删除' });
           if (!yes) return;
-          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: item.id } }); UI.toast('已删除'); load(); ctx.refresh(); }
+          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: item.id }, expectedVersion: item.cloudVersion }); UI.toast('已删除'); load(); ctx.refresh(); }
           catch (err) { UI.toast('删除失败', err.message, 'error'); }
         }));
       }
@@ -103,10 +103,11 @@
         const payload = await UI.formModal(schema, item || templateValues(tpl), {
           title: item ? '编辑事件' : (tpl ? `${tpl.name} · 新增事件` : '新增生活事件'),
           subtitle: item ? '' : (tpl ? tpl.description : '记录发生了什么、在哪、和谁。'), wide: true,
+          onSave: data => ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create',
+            expectedVersion: item?.cloudVersion, payload: item ? { id: item.id, patch: data } : data }),
         });
         if (!payload) return;
         try {
-          await ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create', payload: item ? { id: item.id, patch: payload } : payload });
           UI.toast(item ? '已更新' : '已记下'); load(); ctx.refresh();
         } catch (err) { UI.toast('保存失败', err.message, 'error'); }
       }

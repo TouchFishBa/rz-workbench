@@ -3,7 +3,7 @@
 /* ============================================================
  * 独立回滚 CLI · 应用起不来时的逃生舱
  *
- * 完全自包含：不 require 项目里的任何模块，只依赖 Node 内置模块。
+ * 只加载路径解析工具，可在工作台内核无法启动时运行。
  * 即使 Agent 把项目源码改到 Electron 窗口打不开，也能用这个脚本
  * 读审计链与写前快照，把文件与模块目录恢复到任意一步 / 上一稳定点。
  *
@@ -17,12 +17,15 @@
  * ============================================================ */
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { defaultModulesDir } = require('../core/paths');
+const { controlDirectory, published } = require('../core/control-storage');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = process.env.WORKBENCH_DATA_DIR
-  ? path.resolve(process.env.WORKBENCH_DATA_DIR, 'modules')
-  : path.join(PROJECT_ROOT, 'data', 'modules');
-const AUDIT_FILE = path.join(DATA_DIR, 'universe_audit.json');
+const DATA_DIR = defaultModulesDir();
+const controlDir = controlDirectory(DATA_DIR, PROJECT_ROOT);
+const STATE_DIR = published(controlDir) ? controlDir : DATA_DIR;
+const AUDIT_FILE = path.join(STATE_DIR, 'universe_audit.json');
 const GENESIS = '00000000';
 
 function readJson(file, fallback) {
@@ -43,9 +46,19 @@ function fnv(text) {
 }
 /** 恢复路径也必须留在项目内：防止快照被篡改后写到项目外 */
 function safeAbs(rel) {
-  const p = path.resolve(PROJECT_ROOT, String(rel));
-  if (p !== PROJECT_ROOT && !p.startsWith(PROJECT_ROOT + path.sep)) throw new Error(`路径越界：${rel}`);
-  return p;
+  const parts = String(rel).replace(/\\/g, '/').split('/');
+  if (!parts.some((part) => part !== '.') || parts.some((part) => part !== '.' &&
+      (!part || /[\x00-\x1f<>:"|?*]|[. ]$/.test(part)))) throw new Error(`路径越界：${rel}`);
+  let current = fs.realpathSync.native(PROJECT_ROOT);
+  for (const part of parts) {
+    if (part === '.') continue;
+    current = path.join(current, part);
+    const entry = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink() || (entry && fs.realpathSync.native(current).toLowerCase() !== current.toLowerCase())) {
+      throw new Error(`恢复目标包含链接或路径别名：${rel}`);
+    }
+  }
+  return current;
 }
 function docFile(key) { return path.join(DATA_DIR, String(key).replace(/[^a-zA-Z0-9_.-]/g, '_') + '.json'); }
 
@@ -58,7 +71,7 @@ function state() {
   return s;
 }
 function snapshot(changeId) {
-  const snap = readJson(path.join(DATA_DIR, 'universe_snap_' + String(changeId).replace(/[^a-zA-Z0-9_.-]/g, '_') + '.json'), null);
+  const snap = readJson(path.join(STATE_DIR, 'universe_snap_' + String(changeId).replace(/[^a-zA-Z0-9_.-]/g, '_') + '.json'), null);
   if (!snap || !Array.isArray(snap.ops)) throw new Error(`快照缺失：${changeId}`);
   return snap;
 }
@@ -94,6 +107,16 @@ function undoOne(changeId, reason) {
   if (!ev) throw new Error(`找不到变更：${changeId}`);
   if (s.events.some((e) => e.kind === 'undo' && e.targetChangeId === changeId)) return { skipped: true, changeId };
   const snap = snapshot(changeId);
+  const targets = snap.ops.map((op) => ({ type: op.type, target: op.type === 'doc' ? op.key : op.rel, action: op.after == null ? 'delete' : 'write' }));
+  if (snap.changeId !== changeId || snap.seq !== ev.seq || JSON.stringify(targets) !== JSON.stringify(ev.targets)) {
+    throw new Error(`快照与审计事件不匹配：${changeId}`);
+  }
+  const recordedDigest = JSON.parse(ev.core).snapshotDigest;
+  if (recordedDigest || ev.snapshotDigest) {
+    const text = JSON.stringify(snap);
+    const digest = recordedDigest?.startsWith('fnv:') ? `fnv:${fnv(text)}` : `sha256:${createHash('sha256').update(text).digest('hex')}`;
+    if (digest !== recordedDigest || digest !== ev.snapshotDigest) throw new Error(`快照内容校验失败：${changeId}`);
+  }
   for (let i = snap.ops.length - 1; i >= 0; i--) restoreOp(snap.ops[i]);
   appendUndo(state(), changeId, snap.ops.length, reason);   // 重新读，避免覆盖并发写入
   return { undone: true, changeId, restored: snap.ops.length };

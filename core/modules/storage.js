@@ -11,6 +11,11 @@
     constructor() { this.map = new Map(); this.kind = 'memory'; }
     get(k) { return this.map.has(k) ? this.map.get(k) : null; }
     set(k, v) { this.map.set(k, String(v)); }
+    create(k, v) {
+      if (this.map.has(k)) return false;
+      this.set(k, v);
+      return true;
+    }
     remove(k) { this.map.delete(k); }
     keys() { return [...this.map.keys()]; }
   }
@@ -63,7 +68,27 @@
       this.fs.mkdirSync(this.dir, { recursive: true });
       const target = this._f(k), tmp = `${target}.${process.pid}.tmp`;
       this.fs.writeFileSync(tmp, String(v), 'utf8');
-      this.fs.renameSync(tmp, target);
+      for (let attempt = 0; ; attempt++) {
+        try { this.fs.renameSync(tmp, target); return; }
+        catch (err) {
+          // A scanner can briefly open the destination without delete sharing.
+          if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code) || attempt === 5) throw err;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (2 ** attempt));
+        }
+      }
+    }
+    create(k, v) {
+      const target = this._f(k);
+      const tmp = `${target}.${require('node:crypto').randomUUID()}.tmp`;
+      this.fs.writeFileSync(tmp, String(v), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      try {
+        // 先完整写入临时文件，再以独占方式发布，多个宿主只能成功一次。
+        this.fs.linkSync(tmp, target);
+        return true;
+      } catch (err) {
+        if (err.code === 'EEXIST') return false;
+        throw err;
+      } finally { this.fs.unlinkSync(tmp); }
     }
     remove(k) { try { this.fs.unlinkSync(this._f(k)); } catch (err) { if (err.code !== 'ENOENT') throw err; } }
     keys() {
@@ -93,6 +118,10 @@
     adapter.set(key, JSON.stringify(value === undefined ? null : value));
   }
 
+  function isControlKey(key) {
+    return /^(?:universe_audit$|universe_snap_|chat_ckpt_|settings_snap_|agent_(?:write|dev)_mode$)/i.test(String(key));
+  }
+
   /** 模块集合（记录数组）的读写封装 */
   class CollectionStore {
     constructor(adapter, prefix) { this.adapter = adapter; this.prefix = prefix || 'data_'; }
@@ -103,7 +132,7 @@
     listIds() { return this.adapter.keys().filter((k) => k.startsWith(this.prefix)).map((k) => k.slice(this.prefix.length)); }
   }
 
-  const Storage = { MemoryAdapter, LocalStorageAdapter, FsAdapter, autoAdapter, readJson, writeJson, CollectionStore };
+  const Storage = { MemoryAdapter, LocalStorageAdapter, FsAdapter, autoAdapter, readJson, writeJson, isControlKey, CollectionStore };
   NS.Storage = Storage;
   if (typeof module === 'object' && module.exports) module.exports = Storage;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

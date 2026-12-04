@@ -20,7 +20,9 @@
   }
   function num(v, fallback) {
     if (typeof v === 'number' && Number.isFinite(v)) return v;
-    const n = Number(String(v === undefined || v === null ? '' : v).replace(/[,¥\s]/g, ''));
+    const s = String(v === undefined || v === null ? '' : v).replace(/[,¥\s]/g, '');
+    // 空串必须走 fallback：Number('')===0 且有限，曾把默认值吞掉（整轮时限变 1 秒）
+    const n = s === '' ? NaN : Number(s);
     return Number.isFinite(n) ? n : (fallback === undefined ? 0 : fallback);
   }
   function esc(v) {

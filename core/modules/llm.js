@@ -34,6 +34,8 @@
     model: 'gpt-4o-mini',
     temperature: 0.3,
     maxTokens: 1024,
+    contextPreset: 200000,
+    localContextWindow: 0,
     localModelPath: '',
     serviceUrl: 'http://127.0.0.1:11434',
     timeoutMs: 30000,
@@ -75,6 +77,21 @@
     try { return JSON.parse(v); } catch { return fallback; }
   }
   function uid() { return U.uid('tc'); }
+  /** 识别「上下文超窗」类 400：llama.cpp / OpenAI / Claude 措辞不同，统一归一 */
+  function parseContextOverflow(raw) {
+    const s = U.str(raw);
+    if (!/exceed_context_size_error|context (size|length)|maximum context|too many tokens|prompt is too long/i.test(s)) return null;
+    let promptTokens = 0, ctxTokens = 0;
+    const j = parseJson(s, null);
+    const err = j && (j.error || j);
+    if (err && typeof err === 'object') {
+      promptTokens = U.num(err.n_prompt_tokens, 0);
+      ctxTokens = U.num(err.n_ctx, 0);
+    }
+    if (!promptTokens) { const m = s.match(/request \((\d+) tokens\)/); if (m) promptTokens = U.num(m[1], 0); }
+    if (!ctxTokens) { const m = s.match(/(?:available context size|context size|window) \((\d+) tokens\)/); if (m) ctxTokens = U.num(m[1], 0); }
+    return { promptTokens, ctxTokens };
+  }
   /** 不支持原生 tools 的模型：允许在正文里用 JSON 声明工具调用 */
   function textToolCalls(text) {
     if (!/^\s*\{/.test(U.str(text))) return [];
@@ -108,11 +125,68 @@
     }
     const u = j.usage || {};
     const isClaude = kind === 'claude';
-    const prompt = U.num(isClaude ? u.input_tokens : u.prompt_tokens, 0);
+    const prompt = isClaude ? U.num(u.input_tokens, 0) + U.num(u.cache_creation_input_tokens, 0) + U.num(u.cache_read_input_tokens, 0) : U.num(u.prompt_tokens, 0);
     const completion = U.num(isClaude ? u.output_tokens : u.completion_tokens, 0);
     return {
       promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion,
       generationMs: 0, source: isClaude ? 'claude' : 'openai',
+      ...NS.AgentMetrics.cacheUsage(u, kind, prompt),
+    };
+  }
+
+  function estimateTokens(value) {
+    if (value == null || value === '') return 0;
+    const text = (typeof value === 'string' ? value : JSON.stringify(value, function (key, item) {
+      return (key === 'data' && this?.type === 'base64') || (typeof item === 'string' && item.startsWith('data:image/'))
+        ? '[图像]' : item;
+    })).replace(/data:image\/[^\s"']+/g, '[图像]');
+    const wide = (text.match(/[^\x00-\x7F]/gu) || []).length;
+    const images = (text.match(/\[图像\]/g) || []).length;
+    return Math.ceil((text.length - wide) / 4 + wide + images * 1024);
+  }
+
+  function nativeAccumulator(kind, onDelta, onToolCalls, onReasoning) {
+    const blocks = [];
+    let usage = {}, last = null, message = { content: '', tool_calls: [] }, hasTools = false;
+    const toolStart = () => { if (!hasTools) { hasTools = true; onToolCalls?.(); } };
+    return {
+      feed(frame) {
+        for (const line of frame.split('\n')) {
+          const text = line.trim();
+          const source = kind === 'ollama' ? text : text.startsWith('data:') ? text.slice(5).trim() : '';
+          if (!source || source === '[DONE]') continue;
+          const value = JSON.parse(source);
+          if (value.error || value.type === 'error') throw new Error('模型流式请求中断');
+          if (kind === 'ollama') {
+            const piece = value.message || {};
+            if (piece.tool_calls?.length) { toolStart(); message.tool_calls.push(...piece.tool_calls); }
+            if (piece.thinking) onReasoning?.();
+            if (piece.content) { message.content += piece.content; if (!hasTools) onDelta?.(piece.content); }
+            if (value.done) last = value;
+            continue;
+          }
+          if (value.type === 'message_start') usage = { ...value.message?.usage };
+          if (value.type === 'message_delta') {
+            usage = { ...usage, ...value.usage };
+            last = value.delta;
+          }
+          if (value.type === 'content_block_start') {
+            blocks[value.index] = { ...value.content_block };
+            if (value.content_block?.type === 'tool_use') toolStart();
+            if (value.content_block?.type === 'thinking') onReasoning?.();
+          }
+          const block = blocks[value.index], delta = value.delta;
+          if (value.type !== 'content_block_delta' || !block || !delta) continue;
+          if (delta.type === 'text_delta') { block.text = (block.text || '') + delta.text; if (!hasTools) onDelta?.(delta.text); }
+          if (delta.type === 'input_json_delta') block.partial = (block.partial || '') + delta.partial_json;
+        }
+      },
+      result() {
+        if (!last) throw new Error('模型流式响应未完成');
+        if (kind === 'ollama') return { ...last, message };
+        return { ...last, usage, content: blocks.filter(Boolean).map(({ partial, ...block }) =>
+          partial === undefined ? block : { ...block, input: JSON.parse(partial) }) };
+      },
     };
   }
 
@@ -211,13 +285,12 @@
   }
 
   /** ReadableStream 逐块读取，UTF-8 边界用 TextDecoder 的 stream 模式处理 */
-  async function readSSEStream(res, onDelta, onToolCalls, onReasoning) {
+  async function readFrames(res, acc, separator = '\n\n') {
     if (!res.body || typeof res.body.getReader !== 'function') return null;
     const reader = res.body.getReader();
     const decoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
     const decode = (v) => decoder ? decoder.decode(v, { stream: true })
       : (typeof Buffer !== 'undefined' ? Buffer.from(v).toString('utf8') : String(v));
-    const acc = sseAccumulator(onDelta, onToolCalls, onReasoning);
     let buf = '';
     try {
       while (true) {
@@ -225,9 +298,9 @@
         if (chunk.done) break;
         buf = (buf + decode(chunk.value)).replace(/\r\n/g, '\n');
         let cut;
-        while ((cut = buf.indexOf('\n\n')) >= 0) {
+        while ((cut = buf.indexOf(separator)) >= 0) {
           acc.feed(buf.slice(0, cut));
-          buf = buf.slice(cut + 2);
+          buf = buf.slice(cut + separator.length);
         }
       }
       if (decoder) buf += decoder.decode();
@@ -254,6 +327,8 @@
         // 配置弹窗显示的是掩码密钥；用户没重新填写时保留原值，别把掩码写回去
         if (k === 'apiKey' && /••••••/.test(U.str(p[k]))) continue;
         if (k === 'temperature') this.config[k] = Math.min(2, Math.max(0, U.num(p[k], 0.3)));
+        else if (k === 'contextPreset') this.config[k] = NS.ContextWindow.preset(p[k]);
+        else if (k === 'localContextWindow') this.config[k] = NS.ContextWindow.countLimit(p[k]);
         else if (['maxTokens', 'timeoutMs', 'maxToolRounds'].includes(k)) this.config[k] = Math.max(1, Math.round(U.num(p[k], DEFAULT[k])));
         else this.config[k] = U.str(p[k]);
       }
@@ -362,6 +437,8 @@
     // ---------- 协议解码 ----------
     decode(json) {
       const kind = this.config.provider === 'claude' ? 'claude' : this.config.provider === 'ollama' ? 'ollama' : 'openai';
+      const finishReason = U.str(kind === 'claude' ? json.stop_reason : kind === 'ollama' ? json.done_reason : json.choices?.[0]?.finish_reason);
+      const truncated = kind === 'claude' ? ['max_tokens', 'model_context_window_exceeded'].includes(finishReason) : finishReason === 'length';
       let text = '', calls = [];
       if (kind === 'claude') {
         for (const b of (json.content || [])) {
@@ -390,7 +467,7 @@
         // 这里同样接受文本 JSON 工具协议，给能听指令的模型一条可用路径
         if (!calls.length) { const tc = textToolCalls(text); if (tc.length) { calls = tc; text = ''; } }
       }
-      return { text: U.str(text), toolCalls: calls, usage: json.usage || null };
+      return { text: U.str(text), toolCalls: truncated ? [] : calls, usage: json.usage || null, finishReason, truncated };
     }
 
     /**
@@ -405,10 +482,10 @@
       if (typeof fetch !== 'function') return { ok: false, code: 'LLM_ERROR', error: '当前环境不支持 fetch' };
       const c = this.config, ep = this._endpoint(), tools = Array.isArray(o.tools) ? o.tools : [];
       const system = U.str(o.system);
+      const outputTokenLimit = Number.isSafeInteger(o.maxTokens) && o.maxTokens > 0 ? o.maxTokens : c.maxTokens;
       // 本地服务（llama.cpp / LM Studio）会用已加载的模型，model 字段可留空，补一个占位值即可
       const model = U.str(c.model) || 'local-model';
-      // Claude 是 content_block_delta、Ollama 是 NDJSON，协议不同；只对 OpenAI 兼容端点开流式
-      const wantStream = ep.kind === 'openai' && typeof o.onDelta === 'function' && o.stream !== false;
+      const wantStream = typeof o.onDelta === 'function' && o.stream !== false;
       let headers = { 'Content-Type': 'application/json' };
       let body;
       if (ep.kind === 'claude') {
@@ -416,42 +493,85 @@
         headers['anthropic-version'] = '2023-06-01';
         if (typeof window !== 'undefined') headers['anthropic-dangerous-direct-browser-access'] = 'true';
         body = {
-          model, max_tokens: c.maxTokens, temperature: c.temperature, system,
+          model, max_tokens: outputTokenLimit, temperature: c.temperature, system,
+          ...(wantStream ? { stream: true } : {}),
           messages: this.encodeMessages(o.messages, system),
           ...(tools.length ? { tools: this.encodeTools(tools) } : {}),
         };
       } else if (ep.kind === 'ollama') {
         body = {
-          model, stream: false,
+          model, stream: wantStream,
           messages: this.encodeMessages(o.messages, system),
-          options: { temperature: c.temperature, num_predict: c.maxTokens },
+          options: { temperature: c.temperature, num_predict: outputTokenLimit },
           ...(tools.length ? { tools: this.encodeTools(tools) } : {}),
         };
       } else {
         if (c.apiKey) headers.Authorization = `Bearer ${c.apiKey}`;
         body = {
-          model, temperature: c.temperature, max_tokens: c.maxTokens, stream: wantStream,
+          model, temperature: c.temperature, max_tokens: outputTokenLimit, stream: wantStream,
+          ...(wantStream && /^https:\/\/(api\.openai\.com|api\.deepseek\.com|openrouter\.ai)(?:\/|$)/.test(ep.url)
+            ? { stream_options: { include_usage: true } } : {}),
           messages: this.encodeMessages(o.messages, system),
           ...(tools.length ? { tools: this.encodeTools(tools), tool_choice: 'auto' } : {}),
         };
       }
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      let timer = ctrl ? setTimeout(() => ctrl.abort(), c.timeoutMs) : null;
+      const cancel = () => ctrl?.abort();
+      o.signal?.addEventListener('abort', cancel, { once: true });
+      if (o.signal?.aborted) cancel();
+      // 调用方可传 timeoutMs 作为整次调用（含流式）的硬上限，避免收尾轮挂死拖住整轮对话
+      const callTimeout = U.num(o.timeoutMs, 0) > 0 ? U.num(o.timeoutMs) : c.timeoutMs;
+      let timer = ctrl ? setTimeout(() => ctrl.abort(), callTimeout) : null;
       const t0 = Date.now();
+      const estimatedPrompt = estimateTokens({ messages: body.messages, system: body.system, tools: body.tools });
+      let generated = '', firstDelta = 0, lastDelta = 0, lastReport = 0;
+      let firstToken = null;
+      const noteFirstToken = () => { firstToken ??= Math.max(0, Date.now() - t0); };
+      const onToolCalls = () => { noteFirstToken(); o.onToolCalls?.(); };
+      const onReasoning = () => { noteFirstToken(); o.onReasoning?.(); };
+      const onDelta = piece => {
+        noteFirstToken();
+        const now = Date.now();
+        if (!firstDelta) firstDelta = now;
+        lastDelta = now;
+        generated += piece;
+        o.onDelta?.(piece);
+        if (now - lastReport >= 200) {
+          lastReport = now;
+          const completionTokens = estimateTokens(generated);
+          o.onMetrics?.({ promptTokens: estimatedPrompt, completionTokens,
+            tokensPerSecond: now - firstDelta >= 200 ? Math.round(completionTokens * 10000 / (now - firstDelta)) / 10 : null });
+        }
+      };
       try {
+        o.onMetrics?.({ promptTokens: estimatedPrompt, completionTokens: null, tokensPerSecond: null });
         const res = await fetch(ep.url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined });
         if (!res.ok) {
           const raw = await res.text();
-          return { ok: false, code: 'LLM_ERROR', endpoint: ep.url, error: `HTTP ${res.status}：${raw.slice(0, 200)}` };
+          const ov = parseContextOverflow(raw);
+          if (ov) {
+            return {
+              ok: false, code: 'LLM_CONTEXT_OVERFLOW', endpoint: ep.url, status: res.status,
+              promptTokens: ov.promptTokens, ctxTokens: ov.ctxTokens,
+              error: `上下文超出模型窗口：本次请求约 ${ov.promptTokens || '?'} tokens，模型窗口只有 ${ov.ctxTokens || '?'} tokens`,
+            };
+          }
+          return { ok: false, code: 'LLM_ERROR', endpoint: ep.url, status: res.status, error: `HTTP ${res.status}：${raw.slice(0, 200)}` };
         }
-        // timeoutMs 只覆盖「连上并拿到响应头」；流式长回复不能被 30 秒硬掐断
+        // timeoutMs 只覆盖「连上并拿到响应头」；流式长回复不能被 30 秒硬掐断。
+        // 但调用方显式给了 timeoutMs 时，它是整次调用的硬上限（含流式），用于回合时限兜底。
         if (timer) clearTimeout(timer);
-        timer = ctrl ? setTimeout(() => ctrl.abort(), Math.max(c.timeoutMs, 180000)) : null;
+        timer = ctrl ? setTimeout(() => ctrl.abort(), U.num(o.timeoutMs, 0) > 0 ? callTimeout : Math.max(c.timeoutMs, 180000)) : null;
         const ct = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('content-type') || '') : '';
         let json, streamed = false, streamInfo = null;
         if (wantStream && /text\/event-stream/i.test(ct) && res.body) {
-          const s = await readSSEStream(res, o.onDelta, o.onToolCalls, o.onReasoning);
-          if (s) { json = streamAsJson(s); streamed = true; streamInfo = s; }
+          const acc = ep.kind === 'openai' ? sseAccumulator(onDelta, onToolCalls, onReasoning)
+            : nativeAccumulator(ep.kind, onDelta, onToolCalls, onReasoning);
+          const s = await readFrames(res, acc);
+          if (s) { json = ep.kind === 'openai' ? streamAsJson(s) : s; streamed = true; if (ep.kind === 'openai') streamInfo = s; }
+        } else if (wantStream && ep.kind === 'ollama' && /(?:ndjson|json-seq)/i.test(ct) && res.body) {
+          json = await readFrames(res, nativeAccumulator(ep.kind, onDelta, onToolCalls, onReasoning), '\n');
+          streamed = Boolean(json);
         }
         if (!json) {
           const raw = await res.text();
@@ -459,7 +579,8 @@
           catch {
             // 少数代理忽略 stream 参数却仍吐 data: 帧：按 SSE 整段兜底解析
             if (wantStream && /^\s*data:/m.test(raw)) {
-              const s = parseSSEText(raw, o.onDelta, o.onToolCalls, o.onReasoning);
+              const s = parseSSEText(raw, onDelta, o.onToolCalls, o.onReasoning);
+              firstToken = null; // The entire body was already downloaded before parsing.
               json = streamAsJson(s);
               streamed = true; streamInfo = s;
             } else return { ok: false, code: 'LLM_ERROR', error: '模型返回不是 JSON' };
@@ -468,21 +589,36 @@
         const decoded = this.decode(json);
         const usage = modelUsage(ep.kind, json);
         const elapsedMs = Math.max(1, Date.now() - t0);
-        const generationMs = usage.generationMs > 0 ? usage.generationMs : elapsedMs;
+        const reported = ep.kind === 'ollama' ? Number.isFinite(json.eval_count) && Number.isFinite(json.prompt_eval_count)
+          : ep.kind === 'claude' ? Number.isFinite(json.usage?.input_tokens) && Number.isFinite(json.usage?.output_tokens)
+            : Number.isFinite(json.usage?.prompt_tokens) && Number.isFinite(json.usage?.completion_tokens);
+        if (!reported) {
+          delete usage.cacheReadTokens;
+          delete usage.cacheWriteTokens;
+          usage.promptTokens = estimatedPrompt;
+          usage.completionTokens = estimateTokens(decoded.toolCalls.length ? [decoded.text, decoded.toolCalls] : decoded.text);
+          usage.totalTokens = usage.promptTokens + usage.completionTokens;
+        }
+        const generationMs = usage.generationMs > 0 ? usage.generationMs : lastDelta - firstDelta >= 200 ? lastDelta - firstDelta : elapsedMs;
         const tokensPerSecond = usage.completionTokens > 0
           ? Math.round(usage.completionTokens / (generationMs / 1000) * 10) / 10 : 0;
         // 请求带了工具却一个都没被模型调用 —— 说明该模型/服务端不支持工具调用
-        const toolsIgnored = tools.length > 0 && !decoded.toolCalls.length;
-        if (tools.length) this.toolSupport = toolsIgnored ? 'none' : 'supported';
+        const toolsIgnored = tools.length > 0 && !decoded.truncated && !decoded.toolCalls.length;
+        if (tools.length && !decoded.truncated) this.toolSupport = toolsIgnored ? 'none' : 'supported';
         return {
           ok: true, text: decoded.text, toolCalls: decoded.toolCalls, toolsIgnored, streamed,
+          finishReason: decoded.finishReason, truncated: decoded.truncated, outputTokenLimit,
           reasoning: streamInfo ? streamInfo.reasoning : '',
           usage: decoded.usage, provider: c.provider, model, endpoint: ep.url,
-          metrics: Object.assign({}, usage, { elapsedMs, generationMs, tokensPerSecond }),
+          metrics: Object.assign({}, usage, { elapsedMs, generationMs, tokensPerSecond, ttftMs: firstToken, estimated: !reported, speedEstimated: usage.generationMs <= 0 }),
         };
       } catch (err) {
-        return { ok: false, code: 'LLM_ERROR', endpoint: ep.url, error: err && err.name === 'AbortError' ? '模型调用超时' : (err && err.message ? err.message : String(err)) };
-      } finally { if (timer) clearTimeout(timer); }
+        return { ok: false, code: 'LLM_ERROR', endpoint: ep.url, error: o.signal?.aborted ? '模型调用已取消'
+          : err && err.name === 'AbortError' ? '模型调用超时' : (err && err.message ? err.message : String(err)) };
+      } finally {
+        if (timer) clearTimeout(timer);
+        o.signal?.removeEventListener('abort', cancel);
+      }
     }
 
     /** 测试连通性（不带工具，发一句最短的话） */
@@ -511,7 +647,7 @@
           system: '你必须调用工具，不要输出普通文字。',
           tools: [{ name: 'probe', description: '仅用于检测工具调用能力', parameters: { type: 'object', properties: {} } }],
         });
-        toolSupport = probe.ok && probe.toolCalls && probe.toolCalls.length ? 'supported' : 'none';
+        if (!probe.truncated) toolSupport = probe.ok && probe.toolCalls?.length ? 'supported' : 'none';
         this.toolSupport = toolSupport;
       }
       return {
@@ -530,6 +666,6 @@
     }
   }
 
-  NS.LLM = { LLMClient, PROVIDERS, DEFAULT, modelUsage, resolveEndpoint, openAIChatUrl };
+  NS.LLM = { LLMClient, PROVIDERS, DEFAULT, modelUsage, resolveEndpoint, openAIChatUrl, estimateTokens };
   if (typeof module === 'object' && module.exports) module.exports = NS.LLM;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

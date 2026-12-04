@@ -1,5 +1,5 @@
 'use strict';
-/* 模块界面 · 收支记账：日/周/月/年统计 + 柱/饼/折线 SVG 图 + 组合筛选 */
+/* 模块界面 · 收支记账：日/周/月/年统计 + 柱/饼 SVG 图（柱顶显示金额）+ 组合筛选 */
 ;(function (root) {
   const UI = root.UI, U = root.WBCore.Util;
   const mid = 'ledger';
@@ -21,6 +21,7 @@
       const schema = ctx.module.schema;
       const f = { period: 'day', range: 'all', category: '', type: '', minAmount: '', maxAmount: '', from: '', to: '', search: '' };
       let lastResult = null;
+      let loadVersion = 0;
 
       container.innerHTML = `
         <div class="filter-bar">
@@ -36,14 +37,15 @@
           <select class="select" id="fType" style="min-width:110px"><option value="">全部类型</option><option value="expense">支出</option><option value="income">收入</option></select>
           <input class="input" type="number" id="fMin" placeholder="最小金额" style="min-width:112px">
           <input class="input" type="number" id="fMax" placeholder="最大金额" style="min-width:112px">
-          <span class="count" id="ledgerCount"></span>
+          <span class="count" id="ledgerCount" role="status">正在读取账目…</span>
         </div>
-        <div class="stat-grid" id="statGrid"></div>
+        <div class="stat-grid" id="statGrid" aria-busy="true">
+          ${['收入合计', '支出合计', '结余', '记录数'].map(label => `<div class="stat-card"><span class="lbl">${label}</span><b class="val">—</b><span class="sub" aria-hidden="true">&nbsp;</span></div>`).join('')}
+        </div>
         <div class="chart-grid">
-          <div class="panel chart-box"><div class="panel-head"><h2>收支构成 · 柱状图</h2><span class="hint" id="chartPeriod"></span></div><div class="panel-body" id="chartBar"></div></div>
-          <div class="panel chart-box"><div class="panel-head"><h2>支出分类 · 饼图</h2><span class="hint">按分类占比</span></div><div class="panel-body" id="chartPie"></div></div>
+          <div class="panel chart-box"><div class="panel-head"><h2>收支构成 · 柱状图</h2><span class="hint" id="chartPeriod"></span></div><div class="panel-body" id="chartBar" aria-busy="true"><div class="chart-pending" aria-hidden="true"></div></div></div>
+          <div class="panel chart-box"><div class="panel-head"><h2>收支分类 · 环形图</h2><span class="hint">收入 / 支出占比</span></div><div class="panel-body" id="chartPie" aria-busy="true"><div class="chart-pending" aria-hidden="true"></div></div></div>
         </div>
-        <div class="panel chart-box" style="margin-top:var(--s4)"><div class="panel-head"><h2>结余变化趋势 · 折线图</h2><span class="hint">收入 − 支出</span></div><div class="panel-body" id="chartLine"></div></div>
         <div class="section-title"><h2>账目明细</h2><span class="hint">支出显示为红色，收入为绿色</span></div>
         <div class="panel"><div class="table-wrap" id="ledgerTable"></div></div>`;
 
@@ -79,8 +81,9 @@
       }
 
       async function load() {
+        const version = ++loadVersion;
         const r = await ctx.rpc('module.query', { moduleId: mid, params: params() });
-        if (ctx.isStale()) return;
+        if (ctx.isStale() || version !== loadVersion) return;
         lastResult = r;
         const s = r.stats || { income: 0, expense: 0, balance: 0, count: 0, series: [], categories: [] };
         const cats = s.categoriesPreset || { expense: [], income: [] };
@@ -94,7 +97,7 @@
           <div class="stat-card"><span class="lbl">记录数</span><b class="val is-accent">${r.total}</b><span class="sub">${s.series.length} 个时间分组</span></div>`;
         container.querySelector('#chartBar').innerHTML = UI.charts.bar(s.series);
         container.querySelector('#chartPie').innerHTML = UI.charts.pie(s.categories);
-        container.querySelector('#chartLine').innerHTML = UI.charts.line(s.series, 'balance');
+        for (const panel of container.querySelectorAll('#statGrid, #chartBar, #chartPie')) panel.removeAttribute('aria-busy');
         renderTable(r.items || []);
       }
 
@@ -116,7 +119,7 @@
           const item = items.find((x) => x.id === b.dataset.del);
           const yes = await UI.confirm('删除这笔账？', `将删除 <strong>${UI.esc(item.category)} ${UI.esc(U.fmtMoney(item.amount))}</strong>，无法撤销。`, { danger: true, yes: '删除' });
           if (!yes) return;
-          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: item.id } }); UI.toast('已删除'); load(); ctx.refresh(); }
+          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: item.id }, expectedVersion: item.cloudVersion }); UI.toast('已删除'); load(); ctx.refresh(); }
           catch (err) { UI.toast('删除失败', err.message, 'error'); }
         }));
       }
@@ -132,14 +135,18 @@
         const cat = m.body.querySelector('[data-field="category"]');
         if (cat) cat.setAttribute('list', 'ledgerCats');
         m.foot.querySelector('[data-no]').addEventListener('click', UI.closeModal);
-        m.foot.querySelector('[data-yes]').addEventListener('click', async () => {
+        const save = m.foot.querySelector('[data-yes]');
+        save.addEventListener('click', async () => {
           const payload = UI.collect(m.body, schema);
           if (!payload.amount || !payload.category) { UI.toast('还差一点', '请填写金额和分类', 'error'); return; }
-          UI.closeModal();
+          save.disabled = true;
           try {
-            await ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create', payload: item ? { id: item.id, patch: payload } : payload });
+            await ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create',
+              expectedVersion: item?.cloudVersion, payload: item ? { id: item.id, patch: payload } : payload });
+            if (save.isConnected) UI.closeModal();
             UI.toast(item ? '已更新' : '已记上'); load(); ctx.refresh();
-          } catch (err) { UI.toast('保存失败', err.message, 'error'); }
+          } catch (err) { UI.toast('未保存', err.message, 'error'); }
+          finally { save.disabled = false; }
         });
       }
 

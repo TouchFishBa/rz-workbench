@@ -85,10 +85,11 @@
 
   function inferType(label) {
     if (/链接|网址|url|主页/i.test(label)) return 'url';
+    if (/照片|图片|相片|封面|头像/.test(label)) return 'image';
     if (/标签|关键词/.test(label)) return 'tags';
     if (/金额|价格|花费|数量|次数|评分|分数|时长|公里|页数|天数|数值/.test(label)) return 'number';
     if (/是否|完成|已读|启用|打卡成功/.test(label)) return 'boolean';
-    if (/状态|优先级|类型|分类|难度|等级|强度|阶段/.test(label)) return 'enum';
+    if (/状态|优先级|类型|分类|难度|等级|强度|阶段|性别/.test(label)) return 'enum';
     if (/日期|时间|截止|生日|发生|创建|出发|读完|上次/.test(label)) return 'datetime';
     if (/描述|备注|说明|内容|详情|笔记|正文|感想|摘录|记录/.test(label)) return 'textarea';
     return 'text';
@@ -96,6 +97,7 @@
   function enumOptions(label, spec) {
     if (spec && spec.startsWith('enum:')) return spec.slice(5).split(/[,，、]/).map((v) => ({ value: v.trim(), label: v.trim() })).filter((o) => o.value);
     if (/优先级|难度|等级/.test(label)) return [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }];
+    if (/性别/.test(label)) return [{ value: '公', label: '公' }, { value: '母', label: '母' }, { value: '未知', label: '未知' }];
     if (/状态/.test(label)) return [{ value: '待办', label: '待办' }, { value: '进行中', label: '进行中' }, { value: '已完成', label: '已完成' }];
     return [{ value: '默认', label: '默认' }, { value: '其他', label: '其他' }];
   }
@@ -167,6 +169,7 @@
         else if (f.type === 'boolean') rec[f.key] = i === 0;
         else if (f.type === 'enum') rec[f.key] = U.str((f.options[0] || {}).value || f.options[0] || '默认');
         else if (f.type === 'url') rec[f.key] = 'https://example.com';
+        else if (f.type === 'image') rec[f.key] = '';
         else rec[f.key] = i === 0 ? '这是一条示例记录，可随时清空' : '';
       }
       return rec;
@@ -217,7 +220,7 @@
     ensureUpgrades() {
       let upgraded = 0;
       for (const [id, rec] of Object.entries(this.registry.manifest.modules)) {
-        if (!rec || !rec.custom || !rec.customDef || !rec.customDef.schema) continue;
+        if (!rec || !rec.custom || rec.cloudBackupRestored || !rec.customDef || !rec.customDef.schema) continue;
         const def = U.clone(rec.customDef);
         const fields = Array.isArray(def.schema.fields) ? def.schema.fields : null;
         if (!fields || !fields.length) continue;
@@ -289,7 +292,8 @@
         const mod = this.registry.get(id);
         if (!mod) E.raise('MODULE_NOT_FOUND');
         const rec = this.registry.manifest.modules[id];
-        if (!rec || !rec.custom) E.raise('MODULE_BUILTIN_LOCKED', '只有自定义模块支持修改结构');
+        if (!rec) E.raise('MODULE_NOT_FOUND');
+        if (!rec.custom) this.registry.makeCustomizable(id);
         const base = U.clone(rec.customDef);
         if (patch.name) base.metadata.name = U.str(patch.name, 30);
         if (patch.description) base.metadata.description = U.str(patch.description, 200);

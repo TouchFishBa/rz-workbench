@@ -48,8 +48,10 @@
         const params = { sortDir: 'desc' };
         if (f.search) params.search = f.search;
         if (f.tag) params.tags = f.tag;
-        const r = await ctx.rpc('module.query', { moduleId: mid, params });
-        const all = await ctx.rpc('module.query', { moduleId: mid, params: { limit: 1000 } });
+        const [r, all] = await Promise.all([
+          ctx.rpc('module.query', { moduleId: mid, params }),
+          ctx.rpc('module.query', { moduleId: mid, params: { limit: 1000 } }),
+        ]);
         if (ctx.isStale()) return;
         const tags = U.unique((all.items || []).flatMap((x) => U.splitTags(x.tags))).sort();
         tagsBox.innerHTML = `<button class="${f.tag ? '' : 'is-active'}" data-tag="">全部</button>` +
@@ -80,7 +82,7 @@
           const item = items.find((x) => x.id === b.dataset.del);
           const yes = await UI.confirm('删除这个网址？', `将删除「<strong>${UI.esc(item.name)}</strong>」，无法撤销。`, { danger: true, yes: '删除' });
           if (!yes) return;
-          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: item.id } }); UI.toast('已删除'); load(); ctx.refresh(); }
+          try { await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id: item.id }, expectedVersion: item.cloudVersion }); UI.toast('已删除'); load(); ctx.refresh(); }
           catch (err) { UI.toast('删除失败', err.message, 'error'); }
         }));
       }
@@ -102,13 +104,13 @@
       }
 
       async function edit(item) {
-        const payload = await UI.formModal(schema, item, { title: item ? '编辑网址' : '新增网址', subtitle: '填写名称、URL 与一句话用途说明' });
+        const payload = await UI.formModal(schema, item, {
+          title: item ? '编辑网址' : '新增网址', subtitle: '填写名称、URL 与一句话用途说明',
+          onSave: data => ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create',
+            expectedVersion: item?.cloudVersion, payload: item ? { id: item.id, patch: data } : data }),
+        });
         if (!payload) return;
         try {
-          await ctx.rpc('module.mutate', {
-            moduleId: mid, action: item ? 'update' : 'create',
-            payload: item ? { id: item.id, patch: payload } : payload,
-          });
           UI.toast(item ? '已更新' : '已添加'); load(); ctx.refresh();
         } catch (err) { UI.toast('保存失败', err.message, 'error'); }
       }

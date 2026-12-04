@@ -12,6 +12,7 @@
     VALIDATION_ERROR: 'VALIDATION_ERROR',
     NOT_FOUND: 'NOT_FOUND',
     DUPLICATE: 'DUPLICATE',
+    CONFLICT: 'CONFLICT',
     MODULE_NOT_FOUND: 'MODULE_NOT_FOUND',
     MODULE_DISABLED: 'MODULE_DISABLED',
     MODULE_ALREADY_EXISTS: 'MODULE_ALREADY_EXISTS',
@@ -39,6 +40,11 @@
     CHANGE_NOT_FOUND: 'CHANGE_NOT_FOUND',
     TRANSACTION_FAILED: 'TRANSACTION_FAILED',
     ROLLBACK_FAILED: 'ROLLBACK_FAILED',
+    // 中枢控制器（UI 命令通道）
+    UI_UNAVAILABLE: 'UI_UNAVAILABLE',
+    UI_TIMEOUT: 'UI_TIMEOUT',
+    UI_EXEC_FAILED: 'UI_EXEC_FAILED',
+    DEV_MODE_DISABLED: 'DEV_MODE_DISABLED',
   };
 
   const MESSAGES = {
@@ -46,6 +52,7 @@
     VALIDATION_ERROR: '数据校验未通过',
     NOT_FOUND: '记录不存在',
     DUPLICATE: '已存在相同记录',
+    CONFLICT: '文件或候选版本已变化，请重新读取后再试',
     MODULE_NOT_FOUND: '未找到对应模块',
     MODULE_DISABLED: '模块已停用',
     MODULE_ALREADY_EXISTS: '同名模块已存在',
@@ -72,6 +79,10 @@
     CHANGE_NOT_FOUND: '找不到这条变更记录',
     TRANSACTION_FAILED: '事务执行失败，已自动回滚',
     ROLLBACK_FAILED: '回滚失败',
+    UI_UNAVAILABLE: '当前没有可用的工作台界面（界面未上报或已离开），无法执行 UI 操作',
+    UI_TIMEOUT: '界面在规定时间内没有响应这条 UI 命令',
+    UI_EXEC_FAILED: '界面执行这条 UI 命令失败',
+    DEV_MODE_DISABLED: '代码文件工具默认关闭；请用户在设置页打开开发者模式后再用',
   };
 
   /** 成功结果 */

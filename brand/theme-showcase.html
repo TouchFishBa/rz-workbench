@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MY DESK · 双生皮肤视觉规范 / Duality Skins</title>
+<link rel="stylesheet" href="../renderer/styles.css">
+<link rel="stylesheet" href="../renderer/shell.css">
+<link rel="stylesheet" href="../renderer/theme-skins.css">
+<style>
+/* 规范页自身的版式：不参与应用运行时，仅用于设计交付 */
+html, body { height: auto; overflow: auto; }
+body { background: oklch(95.5% 0.008 82); color: oklch(25% 0.018 62); font-family: var(--font-ui); }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px 80px; }
+
+/* 页头 —— 纸与墨基准 */
+.spec-head { padding: 72px 0 46px; border-bottom: 1px solid oklch(85% 0.010 78); }
+.spec-kicker { font: 700 11px var(--font-mono); letter-spacing: .22em; color: oklch(52% 0.14 38); text-transform: uppercase; }
+.spec-head h1 { margin: 18px 0 10px; font-size: clamp(44px, 7vw, 84px); font-weight: 900; letter-spacing: -.045em; line-height: 1; }
+.spec-head h1 em { font-style: normal; color: oklch(56% 0.175 38); }
+.spec-head p { max-width: 700px; margin: 0; font-size: 15px; line-height: 1.85; color: oklch(42% 0.014 65); }
+.spec-metrics { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.spec-metrics span { padding: 7px 13px; border: 1px solid oklch(82% 0.012 75); border-radius: 3px; font: 600 11px var(--font-mono); letter-spacing: .04em; }
+
+/* 皮肤容器 —— 变量来自 theme-skins.css，规范即实现 */
+.skin { margin: 54px 0 0; padding: 36px; border: 1px solid var(--border); position: relative; overflow: hidden; color: var(--text); background-color: var(--bg); }
+.skin-kawaii {
+  border-radius: 26px; border-width: 2px; box-shadow: 0 18px 46px oklch(58% 0.13 350 / .16);
+  background-color: oklch(97.5% 0.018 350);
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.075 350 / .28) 1.1px, transparent 1.4px),
+    radial-gradient(700px 500px at 6% 0%, oklch(91% 0.100 350 / .8), transparent 72%),
+    radial-gradient(700px 500px at 100% 12%, oklch(91% 0.095 205 / .7), transparent 74%),
+    linear-gradient(128deg, oklch(97.5% 0.025 350), oklch(97% 0.035 55) 34%, oklch(96.5% 0.030 165) 68%, oklch(96.5% 0.030 260));
+  background-size: 24px 24px, auto, auto, auto;
+  background-attachment: scroll;
+}
+.skin-wild {
+  border-radius: 0; border-left: 5px solid var(--accent); box-shadow: 6px 6px 0 oklch(11% 0.015 155);
+  background-color: oklch(16% 0.020 155);
+  background-image:
+    repeating-linear-gradient(135deg, oklch(94% 0.012 90 / .026) 0 1px, transparent 1px 10px),
+    radial-gradient(700px 500px at 94% 0%, oklch(30% 0.055 120 / .45), transparent 72%),
+    linear-gradient(118deg, oklch(15% 0.022 155), oklch(19% 0.030 150) 42%, oklch(23% 0.040 120) 72%, oklch(15% 0.022 155));
+  background-attachment: scroll;
+}
+.skin * { box-sizing: border-box; }
+
+/* Hero */
+.hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 30px; align-items: center; padding: 18px 0 34px; border-bottom: 1px solid var(--border); }
+.hero-art { position: relative; }
+.hero-art svg { display: block; width: 100%; height: auto; }
+.hero-kicker { display: block; font: 700 10.5px var(--font-mono); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
+.hero-title { margin: 14px 0 2px; font-size: clamp(38px, 5vw, 62px); line-height: 1.05; }
+.hero-sub { margin: 0 0 18px; font: 600 13px var(--font-mono); letter-spacing: .18em; text-transform: uppercase; color: var(--text-3); }
+.hero-desc { margin: 0 0 20px; max-width: 430px; font-size: 14px; line-height: 1.9; color: var(--text-2); }
+.hero-tags { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 24px; }
+.hero-tags span { padding: 5px 11px; font-size: 11px; font-weight: 700; color: var(--text-2); border: 1px solid var(--line-strong); }
+.hero-cta { display: flex; flex-wrap: wrap; gap: 10px; }
+.s-btn { padding: 11px 22px; font: 700 12.5px var(--font-ui); cursor: pointer; border: 1px solid transparent; }
+.s-btn-primary { color: var(--on-accent); border-color: transparent; }
+.s-btn-ghost { color: var(--text); background: transparent; border-color: var(--line-strong); }
+
+/* 主题差异：形状语言 */
+[data-theme="kawaii"] .hero-title { font-weight: 850; letter-spacing: -.035em; color: var(--ink); }
+[data-theme="kawaii"] .hero-tags span { border-radius: 999px; border-width: 2px; background: var(--panel); }
+[data-theme="kawaii"] .s-btn { border-radius: 999px; }
+[data-theme="kawaii"] .s-btn-primary { background: linear-gradient(135deg, oklch(62% 0.185 355), oklch(52% 0.195 350)); box-shadow: 0 4px 0 oklch(43% 0.15 350); }
+[data-theme="kawaii"] .s-btn-ghost { border-radius: 999px; border-width: 2px; }
+[data-theme="wild"] .hero-title { font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: var(--skin-bone); }
+[data-theme="wild"] .hero-sub { color: var(--accent); }
+[data-theme="wild"] .hero-tags span { border-radius: 0; border-left: 3px solid var(--accent); text-transform: uppercase; letter-spacing: .1em; font-size: 10px; }
+[data-theme="wild"] .s-btn { border-radius: 0; text-transform: uppercase; letter-spacing: .12em; font-weight: 800; }
+[data-theme="wild"] .s-btn-primary { background: var(--accent); color: var(--on-accent); box-shadow: 3px 3px 0 var(--skin-6); }
+[data-theme="wild"] .s-btn-ghost { border-color: var(--accent); color: var(--accent); }
+
+/* 三层视觉层级 */
+.layers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 26px 0 6px; }
+.layer-card { padding: 16px 18px; border: 1px solid var(--border); background: var(--panel); }
+.layer-card b { display: block; font-size: 12px; margin-bottom: 6px; }
+.layer-card span { font-size: 11.5px; line-height: 1.7; color: var(--text-2); }
+[data-theme="kawaii"] .layer-card { border-radius: 16px; border-width: 2px; box-shadow: 0 4px 12px oklch(58% 0.13 350 / .12); }
+[data-theme="wild"] .layer-card { border-radius: 0; border-left: 3px solid var(--accent); box-shadow: 3px 3px 0 oklch(11% 0.015 155); }
+[data-theme="wild"] .layer-card b { text-transform: uppercase; letter-spacing: .12em; color: var(--accent); }
+
+/* 区块标题 */
+.block { margin-top: 38px; }
+.block-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.block-head h3 { margin: 0; font-size: 17px; font-weight: 800; }
+.block-head span { font: 600 10px var(--font-mono); letter-spacing: .18em; color: var(--text-3); text-transform: uppercase; }
+[data-theme="wild"] .block-head h3 { text-transform: uppercase; letter-spacing: .14em; font-weight: 900; color: var(--accent); }
+
+/* 色彩规范 */
+.swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.swatch { min-width: 0; }
+.swatch i { display: block; height: 86px; border: 1px solid var(--border); }
+.swatch b { display: block; margin-top: 9px; font-size: 12px; }
+.swatch code { display: block; margin-top: 3px; font: 10px/1.5 var(--font-mono); color: var(--text-2); word-break: break-word; }
+.swatch small { display: block; margin-top: 4px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+[data-theme="kawaii"] .swatch i { border-radius: 14px; border-width: 2px; }
+[data-theme="wild"] .swatch i { border-radius: 0; transform: skewX(-8deg); }
+.a11y-note { margin: 16px 0 0; padding: 10px 14px; font: 11px/1.8 var(--font-mono); color: var(--text-2); border-left: 3px solid var(--accent); background: var(--panel); }
+
+/* 元素组合示意 */
+.elements { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.el { position: relative; padding: 14px; border: 1px solid var(--border); background: var(--panel); }
+.el-no { position: absolute; top: 10px; left: 12px; font: 700 10px var(--font-mono); color: var(--text-3); }
+.el-art { display: block; width: 76px; height: 76px; margin: 12px auto 8px; }
+.el b { display: block; text-align: center; font-size: 12px; }
+.el small { display: block; margin-top: 4px; text-align: center; font-size: 10.5px; line-height: 1.55; color: var(--text-3); }
+[data-theme="kawaii"] .el { border-radius: 18px; border-width: 2px; box-shadow: 0 5px 14px oklch(58% 0.13 350 / .13); }
+[data-theme="wild"] .el { border-radius: 0; border-top: 2px solid var(--accent); box-shadow: 3px 3px 0 oklch(11% 0.015 155); }
+[data-theme="wild"] .el b { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+
+/* 排版建议 */
+.type-rows { display: grid; gap: 10px; }
+.type-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: center; padding: 12px 14px; border: 1px solid var(--border); background: var(--panel); }
+.type-tag { font: 10px/1.6 var(--font-mono); color: var(--text-3); }
+.t-h1 { font-size: 34px; font-weight: 850; letter-spacing: -.03em; }
+.t-h2 { font-size: 22px; font-weight: 750; }
+.t-body { font-size: 13.5px; line-height: 1.8; }
+.t-cap { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--text-3); }
+[data-theme="kawaii"] .type-row { border-radius: 14px; }
+[data-theme="wild"] .t-h1 { font-weight: 900; letter-spacing: .06em; text-transform: uppercase; }
+[data-theme="wild"] .t-h2 { font-weight: 900; letter-spacing: .1em; text-transform: uppercase; }
+[data-theme="wild"] .type-row { border-left: 3px solid var(--accent); }
+
+/* 组件与下拉示意 */
+.components { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.comp { padding: 16px; border: 1px solid var(--border); background: var(--panel); }
+.comp-label { display: block; margin-bottom: 12px; font: 700 10px var(--font-mono); letter-spacing: .14em; color: var(--text-3); text-transform: uppercase; }
+.comp .s-btn { display: block; width: 100%; margin-bottom: 8px; padding: 9px 10px; }
+.s-input { width: 100%; padding: 9px 11px; font: 12px var(--font-ui); color: var(--text); background: var(--bg); border: 1px solid var(--line-strong); }
+.s-card { padding: 12px; border: 1px solid var(--border); background: var(--bg); }
+.s-card b { display: block; font-size: 12px; }
+.s-card span { display: block; margin-top: 5px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+[data-theme="kawaii"] .comp { border-radius: 18px; border-width: 2px; }
+[data-theme="kawaii"] .s-input { border-radius: 12px; }
+[data-theme="wild"] .comp { border-radius: 0; border-top: 2px solid var(--accent); }
+[data-theme="wild"] .s-input { border-left: 3px solid var(--accent); }
+[data-theme="wild"] .s-card { border-left: 3px solid var(--skin-6); }
+
+/* 下拉：静态展开态，展示主题化菜单与四个色标 */
+.spec-select-demo .wb-select { display: block; width: 100%; }
+.spec-select-demo .wb-select-btn { width: 100%; max-width: none; justify-content: space-between; }
+.spec-select-demo .wb-select-menu { position: static; width: 100%; max-width: none; max-height: none; margin-top: 8px; }
+.spec-select-demo .wb-select-option { font-size: 11px; }
+.spec-select-demo .wb-select-option small { max-width: 190px; }
+.demo-hint { margin: 10px 0 0; font-size: 10.5px; line-height: 1.65; color: var(--text-3); }
+
+/* 背景纹理样张 */
+.texture-sample { position: relative; height: 132px; display: flex; align-items: flex-end; padding: 14px; border: 1px solid var(--border); overflow: hidden; }
+.texture-sample > span { position: relative; padding: 5px 10px; font: 700 10px var(--font-mono); letter-spacing: .14em; background: var(--panel); color: var(--text-2); }
+[data-theme="kawaii"] .texture-sample {
+  border-radius: 18px;
+  background-image: radial-gradient(circle at 50% 50%, oklch(80% 0.075 350 / .45) 1.2px, transparent 1.5px), var(--skin-grad);
+  background-size: 22px 22px, auto;
+}
+[data-theme="wild"] .texture-sample {
+  background-image: repeating-linear-gradient(135deg, oklch(94% 0.012 90 / .05) 0 1px, transparent 1px 9px), var(--skin-grad);
+}
+[data-theme="kawaii"] .texture-sample > span { border-radius: 999px; }
+[data-theme="wild"] .texture-sample > span { border-left: 3px solid var(--accent); }
+
+/* 页脚 */
+.spec-foot { margin-top: 52px; padding-top: 24px; border-top: 1px solid oklch(85% 0.010 78); font-size: 12px; line-height: 1.9; color: oklch(42% 0.014 65); }
+.spec-foot b { color: oklch(25% 0.018 62); }
+.spec-foot code { font: 11px var(--font-mono); color: oklch(52% 0.14 38); }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; }
+  .swatches { grid-template-columns: repeat(3, 1fr); }
+  .elements, .components { grid-template-columns: repeat(2, 1fr); }
+  .layers { grid-template-columns: 1fr; }
+  .type-row { grid-template-columns: 1fr; }
+  .skin { padding: 22px; }
+}
+
+/* ---- 雾林标本 v2：覆盖 v1「荒野之瞳」的高对比 / 硬投影设定，转为克制的图鉴质感 ---- */
+.skin-wild {
+  background-color: oklch(19% 0.016 150);
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.020 85 / .04) 1px, transparent 1.3px),
+    radial-gradient(700px 500px at 88% 4%, oklch(34% 0.028 145 / .35), transparent 72%),
+    linear-gradient(118deg, oklch(18% 0.015 150), oklch(22% 0.020 148) 42%, oklch(25% 0.022 140) 72%, oklch(17% 0.014 150));
+  background-size: 18px 18px, auto, auto;
+  background-attachment: scroll;
+  border-left: 2px solid var(--accent);
+  box-shadow: 0 12px 34px oklch(10% 0.012 150 / .30);
+}
+[data-theme="wild"] .hero-title { font-weight: 800; letter-spacing: .06em; }
+[data-theme="wild"] .hero-sub { color: var(--accent); letter-spacing: .16em; }
+[data-theme="wild"] .hero-tags span { border-left-width: 2px; border-color: var(--line-strong); color: var(--text-2); }
+[data-theme="wild"] .s-btn { font-weight: 700; letter-spacing: .08em; }
+[data-theme="wild"] .s-btn-primary { box-shadow: none; }
+[data-theme="wild"] .s-btn-ghost { border-color: var(--accent); }
+[data-theme="wild"] .layer-card,
+[data-theme="wild"] .el,
+[data-theme="wild"] .comp { box-shadow: none; }
+[data-theme="wild"] .layer-card { border-left: 2px solid var(--accent); }
+[data-theme="wild"] .el { border-top-width: 1px; border-top-color: var(--line-strong); }
+[data-theme="wild"] .swatch i { transform: none; }
+[data-theme="wild"] .block-head h3 { color: var(--text); }
+[data-theme="wild"] .texture-sample {
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.020 85 / .05) 1px, transparent 1.3px),
+    linear-gradient(118deg, oklch(18% 0.015 150), oklch(25% 0.022 140));
+  background-size: 18px 18px, auto;
+}
+[data-theme="wild"] .texture-sample > span { border-left: 2px solid var(--accent); }
+</style>
+</head>
+<body>
+
+<!-- ===== 元素符号库：元素组合示意与 Hero 共用同一份资产 ===== -->
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="k-bear" viewBox="0 0 120 120">
+    <circle cx="33" cy="35" r="16" fill="#F6A8C8"/><circle cx="87" cy="35" r="16" fill="#F6A8C8"/>
+    <circle cx="33" cy="35" r="8" fill="#FFE7C2"/><circle cx="87" cy="35" r="8" fill="#FFE7C2"/>
+    <ellipse cx="60" cy="66" rx="40" ry="36" fill="#FFE7C2"/>
+    <ellipse cx="35" cy="77" rx="9" ry="6" fill="#F6A8C8"/><ellipse cx="85" cy="77" rx="9" ry="6" fill="#F6A8C8"/>
+    <path d="m43 60 3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#8E2E55"/><path d="m77 60 3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#8E2E55"/>
+    <path d="M53 80q7 8 14 0" stroke="#8E2E55" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="k-cloud" viewBox="0 0 120 120">
+    <path d="M18 86c-13 0-16-18-4-23 2-14 20-18 27-7 7-14 29-13 34 2 13-6 23 6 20 16 7 7 2 16-9 16H24z" fill="#FFF8F2" stroke="#F6A8C8" stroke-width="3"/>
+    <circle cx="34" cy="40" r="5" fill="#AFCFEF"/><circle cx="86" cy="32" r="7" fill="#A8DFD2"/>
+  </symbol>
+  <symbol id="k-star" viewBox="0 0 120 120">
+    <path d="m60 12 9 30 30 9-30 9-9 30-9-30-30-9 30-9z" fill="#FFE7C2" stroke="#F6A8C8" stroke-width="3"/>
+    <path d="m96 84 3 9 9 3-9 3-3 9-3-9-9-3 9-3z" fill="#AFCFEF"/>
+  </symbol>
+  <symbol id="k-candy" viewBox="0 0 120 120">
+    <defs><radialGradient id="kg1"><stop stop-color="#FFF8F2"/><stop offset="1" stop-color="#F6A8C8"/></radialGradient></defs>
+    <circle cx="42" cy="54" r="27" fill="url(#kg1)"/><circle cx="84" cy="78" r="19" fill="#A8DFD2"/>
+    <circle cx="84" cy="30" r="10" fill="#AFCFEF"/><circle cx="26" cy="94" r="8" fill="#FFE7C2"/>
+  </symbol>
+  <symbol id="k-smile" viewBox="0 0 120 120">
+    <circle cx="60" cy="60" r="46" fill="#FFE7C2" stroke="#F6A8C8" stroke-width="5"/>
+    <circle cx="44" cy="52" r="5" fill="#8E2E55"/><circle cx="76" cy="52" r="5" fill="#8E2E55"/>
+    <path d="M40 72q20 26 40 0" stroke="#8E2E55" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="m96 18 3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#A8DFD2"/>
+  </symbol>
+  <symbol id="k-stripe" viewBox="0 0 120 120">
+    <defs><pattern id="kp1" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="14" height="14" fill="#FFF8F2"/><rect width="6" height="14" fill="#F6A8C8"/></pattern></defs>
+    <rect x="8" y="18" width="104" height="84" rx="16" fill="url(#kp1)" stroke="#F6A8C8" stroke-width="3"/>
+    <circle cx="60" cy="60" r="20" fill="#FFE7C2" stroke="#F6A8C8" stroke-width="3"/>
+  </symbol>
+  <symbol id="k-bow" viewBox="0 0 120 120">
+    <path d="M56 60 16 34v52zM64 60l40-26v52z" fill="#AFCFEF" stroke="#8E2E55" stroke-width="2"/>
+    <circle cx="60" cy="60" r="12" fill="#F6A8C8"/>
+    <path d="M52 74 40 104M68 74l12 30" stroke="#AFCFEF" stroke-width="6" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="k-heart" viewBox="0 0 120 120">
+    <path d="M60 100C24 76 12 58 18 40c5-16 28-18 42 0 14-18 37-16 42 0 6 18-6 36-42 60z" fill="#F6A8C8" stroke="#8E2E55" stroke-width="3"/>
+    <path d="m30 22 3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#FFE7C2"/>
+  </symbol>
+
+  <symbol id="w-deer" viewBox="0 0 120 120">
+    <path d="M16 76c0-11 9-18 26-19h30c15 0 24 8 24 18v9h-8l-4 24h-8l-2-21H50l-2 21h-8l-4-24H16z" fill="#D7BA7D"/>
+    <path d="M84 66 94 34l10-2 2 11-12 27z" fill="#D7BA7D"/>
+    <path d="m94 34 6-9 14-2-2 11-12 6z" fill="#D7BA7D"/>
+    <path d="M100 30C96 22 97 14 102 8M98 22C91 16 89 10 91 4M103 18C110 12 113 8 113 2M104 14C100 10 99 6 100 2" stroke="#D7BA7D" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  </symbol>
+  <symbol id="w-antler" viewBox="0 0 120 120">
+    <path d="M60 116C54 86 54 52 62 8" stroke="#D7BA7D" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <path d="M58 86C40 78 30 62 30 44M58 66C76 58 86 42 86 24M60 46C48 36 44 24 46 10M60 34c12-8 18-18 18-30" stroke="#D7BA7D" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <circle cx="30" cy="44" r="5" fill="#C37552"/><circle cx="86" cy="24" r="5" fill="#C37552"/><circle cx="46" cy="10" r="5" fill="#C37552"/><circle cx="78" cy="4" r="5" fill="#C37552"/>
+  </symbol>
+  <symbol id="w-ridge" viewBox="0 0 120 120">
+    <circle cx="88" cy="30" r="16" fill="#D7BA7D" opacity=".85"/>
+    <path d="M0 74 30 40 52 66 78 34 120 74Z" fill="#3E4938"/>
+    <path d="M0 92 26 68 52 90 80 60 120 88v32H0Z" fill="#1F2A20"/>
+    <path d="M0 106q24-10 48 0t48 0 24 0v14H0Z" fill="#0F1610"/>
+    <path d="M0 100q24-10 48 0t48 0 24 0" stroke="#D7BA7D" stroke-width="1.5" fill="none" opacity=".7"/>
+  </symbol>
+  <symbol id="w-moon" viewBox="0 0 120 120">
+    <circle cx="60" cy="46" r="30" fill="#D7BA7D"/>
+    <circle cx="60" cy="46" r="30" fill="none" stroke="#EEEBE4" stroke-width="1.5" opacity=".5"/>
+    <path d="M0 74q30-10 60 0t60 0M0 88q30-10 60 0t60 0M0 102q30-10 60 0t60 0" stroke="#D7BA7D" stroke-width="2" fill="none" opacity=".7"/>
+    <path d="M8 24h2M18 36h1M100 18h2M106 34h1" stroke="#EEEBE4" stroke-width="2" opacity=".6"/>
+  </symbol>
+  <symbol id="w-fern" viewBox="0 0 120 120">
+    <path d="M60 114C56 78 56 42 60 8" stroke="#D7BA7D" stroke-width="4" fill="none"/>
+    <path d="M60 26c-20-4-30 6-32 18 16 4 28-2 32-18zM60 26c20-4 30 6 32 18-16 4-28-2-32-18zM59 54c-18-2-27 7-29 17 15 3 25-2 29-17zM59 54c18-2 27 7 29 17-15 3-25-2-29-17zM59 82c-14 0-21 7-23 15 12 2 20-2 23-15zM59 82c14 0 21 7 23 15-12 2-20-2-23-15z" fill="#3E4938"/>
+  </symbol>
+  <symbol id="w-track" viewBox="0 0 120 120">
+    <path d="M60 66c-14 0-22 12-22 26 0 14 10 24 22 24s22-10 22-24c0-14-8-26-22-26z" fill="#D7BA7D"/>
+    <path d="M26 44c-9 0-13 7-13 15s5 14 13 14 13-6 13-14-4-15-13-15zM94 40c-9 0-13 7-13 15s5 14 13 14 13-6 13-14-4-15-13-15zM38 16c-8 0-11 6-11 13s4 12 11 12 11-5 11-12-3-13-11-13zM84 12c-8 0-11 6-11 13s4 12 11 12 11-5 11-12-3-13-11-13z" fill="#D7BA7D" opacity=".8"/>
+  </symbol>
+  <symbol id="w-feather" viewBox="0 0 120 120">
+    <path d="M42 108C24 72 40 24 102 8c4 54-20 94-60 100z" fill="#3E4938" stroke="#EEEBE4" stroke-width="2"/>
+    <path d="M46 104 100 12" stroke="#EEEBE4" stroke-width="3"/>
+    <path d="M52 84 84 74M50 66l32-8M56 48l28-6M64 32l20-2" stroke="#EEEBE4" stroke-width="2"/>
+    <path d="M30 112 46 104" stroke="#D7BA7D" stroke-width="4"/>
+  </symbol>
+  <symbol id="w-label" viewBox="0 0 120 120">
+    <rect x="12" y="18" width="96" height="84" fill="#1F2A20" stroke="#D7BA7D" stroke-width="2"/>
+    <path d="M12 40h96M12 84h96" stroke="#D7BA7D" stroke-width="1.5"/>
+    <path d="M24 30h44M24 52h72M24 64h56M24 94h40M24 102h28" stroke="#D7BA7D" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="92" cy="94" r="8" fill="none" stroke="#C37552" stroke-width="2"/>
+    <path d="M88 94h8M92 90v8" stroke="#C37552" stroke-width="1.5"/>
+  </symbol>
+</defs></svg>
+
+<div class="wrap">
+  <header class="spec-head">
+    <span class="spec-kicker">MY DESK / VISUAL SYSTEM · 2026.11</span>
+    <h1>双生皮肤 <em>Duality</em></h1>
+    <p>在「纸与墨」工业工作台之上叠加两套完整风格皮肤：糖霜午睡与雾林标本。后者取法 Forestcore 与 19 世纪自然史图鉴——侧身鹿、层叠山脊与蕨叶线稿，没有正面凝视的眼睛。两者共用同一套语义 token 结构，切换时所有模块、弹窗、表格与下拉框自动继承形状语言；装饰只做氛围，不牺牲信息密度与可读性。</p>
+    <div class="spec-metrics">
+      <span>04 THEMES</span><span>02 SKINS</span><span>08+ ELEMENTS / SKIN</span><span>WCAG AA ≥ 4.5:1</span><span>OKLCH TOKENS</span>
+    </div>
+  </header>
+
+  <!-- ==================== 主题一：糖霜午睡 ==================== -->
+  <section class="skin skin-kawaii" data-theme="kawaii">
+    <div class="hero">
+      <div class="hero-art">
+        <svg viewBox="0 0 520 380" aria-label="糖霜午睡主视觉：奶油小兽坐在棉花糖云上，四周有星星、糖珠与爱心">
+          <defs>
+            <linearGradient id="kHeroBg" x1="0" y1="0" x2="1" y2="1">
+              <stop stop-color="#FFE1F0"/><stop offset=".42" stop-color="#FFEACB"/><stop offset=".72" stop-color="#DCF6EF"/><stop offset="1" stop-color="#DDEBFF"/>
+            </linearGradient>
+            <pattern id="kDots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1.6" fill="#FFFFFF" opacity=".8"/></pattern>
+          </defs>
+          <rect x="0" y="0" width="520" height="380" rx="30" fill="url(#kHeroBg)"/>
+          <rect x="0" y="0" width="520" height="380" rx="30" fill="url(#kDots)"/>
+          <path d="M0 300q40-26 80 0t80 0 80 0 80 0 80 0 80 0 40 0v80H0z" fill="#FFF8F2" opacity=".85"/>
+          <circle cx="70" cy="76" r="30" fill="#AFCFEF" opacity=".75"/><circle cx="448" cy="92" r="22" fill="#A8DFD2" opacity=".8"/>
+          <path d="m84 200 6 16 16 6-16 6-6 16-6-16-16-6 16-6z" fill="#FFFFFF"/>
+          <path d="m432 176 5 13 13 5-13 5-5 13-5-13-13-5 13-5z" fill="#FFFFFF"/>
+          <path d="M50 250c-22 0-27-30-7-39 3-24 34-30 46-12 12-24 49-21 57 3 22-10 39 10 34 27 12 12 3 27-15 27H62z" fill="#FFF8F2" stroke="#F6A8C8" stroke-width="4"/>
+          <circle cx="196" cy="128" r="34" fill="#F6A8C8"/><circle cx="324" cy="128" r="34" fill="#F6A8C8"/>
+          <circle cx="196" cy="128" r="17" fill="#FFE7C2"/><circle cx="324" cy="128" r="17" fill="#FFE7C2"/>
+          <ellipse cx="260" cy="196" rx="86" ry="76" fill="#FFE7C2"/>
+          <ellipse cx="206" cy="218" rx="19" ry="13" fill="#F6A8C8" opacity=".8"/><ellipse cx="314" cy="218" rx="19" ry="13" fill="#F6A8C8" opacity=".8"/>
+          <path d="m222 186 6 14 14 6-14 6-6 14-6-14-14-6 14-6z" fill="#8E2E55"/><path d="m298 186 6 14 14 6-14 6-6 14-6-14-14-6 14-6z" fill="#8E2E55"/>
+          <path d="M244 230q16 17 32 0" stroke="#8E2E55" stroke-width="5" fill="none" stroke-linecap="round"/>
+          <path d="M150 300c-12-16-32-6-24 10 6 12 22 22 24 26 2-4 18-14 24-26 8-16-12-26-24-10z" fill="#F6A8C8"/>
+          <circle cx="392" cy="292" r="13" fill="#A8DFD2"/><circle cx="418" cy="316" r="9" fill="#AFCFEF"/>
+        </svg>
+      </div>
+      <div class="hero-copy">
+        <span class="hero-kicker">01 · CANDY NAP / 可爱风格</span>
+        <h2 class="hero-title">糖霜午睡</h2>
+        <p class="hero-sub">Soft · Warm · Playful</p>
+        <p class="hero-desc">一只星星眼的奶油小兽坐在棉花糖云里。高饱和粉彩以暖色渐变铺开，糖珠、糖果斜纹与蝴蝶结构成第一眼的记忆点；深莓色承担文字与主行动，甜而不糊。</p>
+        <div class="hero-tags"><span>温暖治愈</span><span>高饱和粉彩</span><span>柔和渐变</span><span>圆润造型</span></div>
+        <div class="hero-cta"><button class="s-btn s-btn-primary" type="button">开始使用</button><button class="s-btn s-btn-ghost" type="button">查看色板</button></div>
+      </div>
+    </div>
+
+    <div class="layers">
+      <div class="layer-card"><b>01 主视觉</b><span>奶油小兽 + 星星眼 + 棉花糖云，占据 Hero 与主题预览卡，是唯一的大尺度插画。</span></div>
+      <div class="layer-card"><b>02 辅助元素</b><span>糖珠、笑脸徽章、糖果斜纹、蝴蝶结、爱心与四角星，分布在边角与卡片，尺寸受控。</span></div>
+      <div class="layer-card"><b>03 背景纹理</b><span>粉 → 蜜桃 → 薄荷 → 蓝的四段柔和渐变，叠加 24px 糖霜圆点，永不抢正文。</span></div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>色彩规范</h3><span>Color / OKLCH</span></div>
+      <div class="swatches">
+        <div class="swatch"><i style="background:oklch(88% 0.145 350)"></i><b>草莓粉</b><code>oklch(88% .145 350)</code><small>≈ #FFAEE5 · 主视觉 / 糖果装饰</small></div>
+        <div class="swatch"><i style="background:oklch(92% 0.130 75)"></i><b>蜜桃奶油</b><code>oklch(92% .130 75)</code><small>≈ #FFD87D · 角色主体 / 表面</small></div>
+        <div class="swatch"><i style="background:oklch(89% 0.115 195)"></i><b>薄荷糖</b><code>oklch(89% .115 195)</code><small>≈ #70F3F2 · 辅助点缀</small></div>
+        <div class="swatch"><i style="background:oklch(88% 0.115 300)"></i><b>薰衣草</b><code>oklch(88% .115 300)</code><small>≈ #E3C6FF · 渐变末段</small></div>
+        <div class="swatch"><i style="background:oklch(90% 0.120 230)"></i><b>棉花糖蓝</b><code>oklch(90% .120 230)</code><small>≈ #82EDFF · 云朵 / 星点</small></div>
+        <div class="swatch"><i style="background:oklch(53% 0.190 355)"></i><b>深莓</b><code>oklch(53% .190 355)</code><small>≈ #B82771 · 文字 / 主行动 / 强调</small></div>
+      </div>
+      <p class="a11y-note">底色 oklch(97.5% .018 350) · 正文 oklch(30% .055 350) → 12.87:1；粉彩面板上 11.52:1；次级文字 4.81:1；主按钮白字 / 深莓 5.68:1。全部 ≥ WCAG AA 4.5:1。HEX 为 sRGB 近似，实现以 OKLCH 为准。</p>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>元素组合示意</h3><span>8 Elements</span></div>
+      <div class="elements">
+        <div class="el"><span class="el-no">01</span><svg class="el-art"><use href="#k-bear"/></svg><b>奶油小兽</b><small>主视觉 · 圆润动物角色</small></div>
+        <div class="el"><span class="el-no">02</span><svg class="el-art"><use href="#k-cloud"/></svg><b>棉花糖云</b><small>承托主体 · 层叠柔边</small></div>
+        <div class="el"><span class="el-no">03</span><svg class="el-art"><use href="#k-star"/></svg><b>四角星 Sparkle</b><small>高光提示 · 大小成对</small></div>
+        <div class="el"><span class="el-no">04</span><svg class="el-art"><use href="#k-candy"/></svg><b>糖珠波点</b><small>渐变球体 · 散布节奏</small></div>
+        <div class="el"><span class="el-no">05</span><svg class="el-art"><use href="#k-smile"/></svg><b>笑脸徽章</b><small>表情符号 · 情绪锚点</small></div>
+        <div class="el"><span class="el-no">06</span><svg class="el-art"><use href="#k-stripe"/></svg><b>糖果斜纹</b><small>糖纸纹理 · 35° 重复</small></div>
+        <div class="el"><span class="el-no">07</span><svg class="el-art"><use href="#k-bow"/></svg><b>蝴蝶结</b><small>装饰收口 · 对称造型</small></div>
+        <div class="el"><span class="el-no">08</span><svg class="el-art"><use href="#k-heart"/></svg><b>爱心</b><small>治愈符号 · 低频使用</small></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>排版建议</h3><span>Type Scale</span></div>
+      <div class="type-rows">
+        <div class="type-row"><span class="type-tag">H1 · 42/48 · 850 · -.025em</span><div class="t-h1">今天也要慢慢来</div></div>
+        <div class="type-row"><span class="type-tag">H2 · 22/30 · 750 · -.01em</span><div class="t-h2">把甜度留给标题，把清晰留给正文</div></div>
+        <div class="type-row"><span class="type-tag">BODY · 13.5/1.8 · 400</span><div class="t-body">高饱和只出现在插画、色块与强调色；正文始终是深莓色，行高 1.8，不因皮肤降低信息密度。</div></div>
+        <div class="type-row"><span class="type-tag">CAPTION · 10.5 · .16em · UPPER</span><div class="t-cap">Candy Nap / Layer 03</div></div>
+      </div>
+      <p class="demo-hint">标题不用全大写、保持负字距与圆润字重；说明文字最小 10.5px 但对比度不低于 4.5:1；数字沿用 tabular-nums。</p>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>组件与主题下拉</h3><span>Components / Select</span></div>
+      <div class="components">
+        <div class="comp"><span class="comp-label">Buttons</span><button class="s-btn s-btn-primary" type="button">主行动</button><button class="s-btn s-btn-ghost" type="button">次行动</button></div>
+        <div class="comp"><span class="comp-label">Input</span><input class="s-input" value="今天想记点什么？" readonly><p class="demo-hint">2px 粉彩描边、12px 圆角，focus 用深莓色。</p></div>
+        <div class="comp"><span class="comp-label">Card</span><div class="s-card"><b>奶油卡片</b><span>2px 描边 + 柔和彩色阴影，卡片内不再嵌套卡片。</span></div></div>
+        <div class="comp spec-select-demo">
+          <span class="comp-label">Theme Select</span>
+          <div class="wb-select theme-pick is-pill">
+            <button class="wb-select-btn" type="button" aria-expanded="true"><span class="wb-select-label">糖霜午睡 · 可爱</span><svg class="wb-select-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 5 5 5-5"/></svg></button>
+            <div class="wb-select-menu" role="listbox">
+              <button class="wb-select-option" data-value="light" role="option" type="button"><span class="wb-select-option-label">纸墨 · 浅色<small>暖纸色工业工作台</small></span></button>
+              <button class="wb-select-option" data-value="dark" role="option" type="button"><span class="wb-select-option-label">墨夜 · 深色<small>冷墨控制台</small></span></button>
+              <button class="wb-select-option" data-value="kawaii" role="option" type="button" aria-selected="true"><span class="wb-select-option-label">糖霜午睡 · 可爱<small>粉彩渐变与圆润小兽</small></span></button>
+              <button class="wb-select-option" data-value="wild" role="option" type="button"><span class="wb-select-option-label">雾林标本 · 自然图鉴<small>雾林山脊与复古动物图鉴</small></span></button>
+            </div>
+          </div>
+          <p class="demo-hint">菜单圆角、描边、色标随皮肤变化；四项均可键盘选中。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>背景纹理样张</h3><span>Layer 03</span></div>
+      <div class="texture-sample"><span>BACKGROUND TEXTURE · 24PX SUGAR DOTS</span></div>
+    </div>
+  </section>
+
+  <!-- ==================== 主题二：雾林标本 ==================== -->
+  <section class="skin skin-wild" data-theme="wild">
+    <div class="hero">
+      <div class="hero-art">
+        <svg viewBox="0 0 520 380" aria-label="雾林标本主视觉：侧身鹿站在层叠山脊上，月轮、雾气与蕨叶线稿，没有正面凝视的眼睛">
+          <defs>
+            <linearGradient id="wHeroBg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#151F18"/><stop offset=".55" stop-color="#202C22"/><stop offset="1" stop-color="#131C16"/></linearGradient>
+            <pattern id="wFiber" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r=".8" fill="#EEEBE4" opacity=".055"/></pattern>
+            <radialGradient id="wMist"><stop stop-color="#EEEBE4" stop-opacity=".13"/><stop offset="1" stop-color="#EEEBE4" stop-opacity="0"/></radialGradient>
+          </defs>
+          <rect width="520" height="380" fill="url(#wHeroBg)"/><rect width="520" height="380" fill="url(#wFiber)"/>
+          <ellipse cx="300" cy="190" rx="300" ry="120" fill="url(#wMist)"/>
+          <circle cx="404" cy="88" r="46" fill="#D7BA7D" opacity=".92"/>
+          <circle cx="404" cy="88" r="46" fill="none" stroke="#EEEBE4" stroke-width="1" opacity=".4"/>
+          <path d="M0 226 74 138 132 196 210 112 300 206 380 146 520 232V380H0Z" fill="#3E4938"/>
+          <path d="M0 268 60 214 128 262 212 190 296 264 392 202 520 268V380H0Z" fill="#1F2A20"/>
+          <path d="M0 316q60-26 124 0t128 0 132 0 136 0v64H0Z" fill="#0F1610"/>
+          <path d="M0 300q60-22 124 0t128 0 132 0 136 0" stroke="#D7BA7D" stroke-width="1" fill="none" opacity=".35"/>
+          <!-- 侧身鹿：只出现侧面轮廓，不与使用者对视 -->
+          <g fill="#EEEBE4">
+            <ellipse cx="248" cy="222" rx="70" ry="29"/>
+            <path d="M194 238h12l4 56h-13zM290 238h12l5 56h-13z"/>
+            <path d="M298 206 326 150l16 5-10 62z"/>
+            <path d="M326 148c8-8 22-8 30-2l6 11-16 10-19-6z"/>
+            <path d="M180 204l-18-14 5 23z"/>
+          </g>
+          <path d="M336 142c-6-16-4-28 4-40M334 122c-12-10-16-22-14-36M340 114c12-12 18-24 18-38M342 104c-8-10-10-18-8-30M344 102c10-8 16-10 26-12" stroke="#EEEBE4" stroke-width="6" stroke-linecap="round" fill="none"/>
+          <!-- 蕨叶线稿 -->
+          <path d="M36 372c-6-42-3-72 6-94M40 316c-16-6-22-16-23-26 14 0 22 7 25 16M42 300c13-10 20-20 21-31-13 2-20 10-23 20M42 338c-13-5-19-13-20-22 12 1 18 8 21 15M45 328c11-8 17-16 18-25-11 2-17 8-19 16" stroke="#D7BA7D" stroke-width="2" fill="none"/>
+          <path d="M492 372c4-36 2-62-4-80M488 324c12-5 17-13 18-22-11 0-17 6-19 13M487 310c-10-8-15-16-16-25 10 2 15 8 17 16" stroke="#D7BA7D" stroke-width="2" fill="none" opacity=".8"/>
+          <!-- 标本标签 -->
+          <rect x="24" y="22" width="146" height="80" fill="#1F2A20" fill-opacity=".55" stroke="#D7BA7D" stroke-width="1.5"/>
+          <path d="M24 50h146" stroke="#D7BA7D" stroke-width="1"/>
+          <text x="34" y="42" fill="#D7BA7D" font-size="10" letter-spacing="1.8" font-family="Consolas,monospace">FIELD NOTE / 07</text>
+          <path d="M34 64h100M34 76h74M34 90h46" stroke="#D7BA7D" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="148" cy="84" r="7" fill="none" stroke="#C37552" stroke-width="1.5"/>
+          <path d="M144 84h8M148 80v8" stroke="#C37552" stroke-width="1.2"/>
+        </svg>
+      </div>
+      <div class="hero-copy">
+        <span class="hero-kicker">02 · FIELD NOTES / 自然史图鉴</span>
+        <h2 class="hero-title">雾林标本</h2>
+        <p class="hero-sub">Quiet · Woodland · Museum</p>
+        <p class="hero-desc">一只侧身鹿站在层叠山脊上，月轮与雾把画面压得很静。没有正面凝视的眼睛，也没有高饱和的警示色：苔绿、枯木褐与骨白承担绝大部分视觉重量，干叶金只出现在主行动、月轮与标本编号。力量来自构图与留白，而不是盯着你的瞳孔。</p>
+        <div class="hero-tags"><span>沉静博物</span><span>雾林层叠</span><span>自然色系</span><span>细线图鉴</span></div>
+        <div class="hero-cta"><button class="s-btn s-btn-primary" type="button">进入雾林</button><button class="s-btn s-btn-ghost" type="button">查看色板</button></div>
+      </div>
+    </div>
+
+    <div class="layers">
+      <div class="layer-card"><b>01 主视觉</b><span>侧身鹿 + 月轮 + 三层山脊，占满 Hero 版面；动物只在侧面出现，不与使用者对视。</span></div>
+      <div class="layer-card"><b>02 辅助元素</b><span>鹿角、蕨叶、松枝、蹄印、羽毛与标本标签，作为角标、分隔线与卡片压边。</span></div>
+      <div class="layer-card"><b>03 背景纹理</b><span>雾气渐层 + 18px 纸纤维细点 + 叶影，全页低对比铺底，无硬刻线与柔光。</span></div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>色彩规范</h3><span>Color / OKLCH</span></div>
+      <div class="swatches">
+        <div class="swatch"><i style="background:oklch(19% 0.016 150)"></i><b>雾墨绿</b><code>oklch(19% .016 150)</code><small>≈ #0F1610 · 全页背景</small></div>
+        <div class="swatch"><i style="background:oklch(27% 0.022 148)"></i><b>苔影</b><code>oklch(27% .022 148)</code><small>≈ #1F2A20 · 面板 / 层次</small></div>
+        <div class="swatch"><i style="background:oklch(39% 0.032 135)"></i><b>蕨绿</b><code>oklch(39% .032 135)</code><small>≈ #3E4938 · 山脊 / 叶影</small></div>
+        <div class="swatch"><i style="background:oklch(62% 0.035 80)"></i><b>枯木褐</b><code>oklch(62% .035 80)</code><small>≈ #91846F · 边框 / 辅助</small></div>
+        <div class="swatch"><i style="background:oklch(80% 0.085 85)"></i><b>干叶金</b><code>oklch(80% .085 85)</code><small>≈ #D7BA7D · 主强调 / 月轮</small></div>
+        <div class="swatch"><i style="background:oklch(64% 0.110 45)"></i><b>赤陶</b><code>oklch(64% .110 45)</code><small>≈ #C37552 · 次强调 / 危险</small></div>
+      </div>
+      <p class="a11y-note">底色 oklch(19% .016 150) · 骨白正文 oklch(94% .010 85) → 15.43:1；分层面板上 13.72:1；次级文字 5.91:1；主按钮深墨字 / 干叶金 9.82:1；用户气泡上 10.65:1。全部 ≥ WCAG AA 4.5:1。HEX 为 sRGB 近似，实现以 OKLCH 为准。</p>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>元素组合示意</h3><span>8 Elements</span></div>
+      <div class="elements">
+        <div class="el"><span class="el-no">01</span><svg class="el-art"><use href="#w-deer"/></svg><b>侧身鹿</b><small>主视觉 · 动物只以侧面出现</small></div>
+        <div class="el"><span class="el-no">02</span><svg class="el-art"><use href="#w-antler"/></svg><b>鹿角</b><small>分叉枝 · 图鉴线稿</small></div>
+        <div class="el"><span class="el-no">03</span><svg class="el-art"><use href="#w-ridge"/></svg><b>层叠山脊</b><small>栖息地 · 三层景深</small></div>
+        <div class="el"><span class="el-no">04</span><svg class="el-art"><use href="#w-moon"/></svg><b>月轮与雾</b><small>光源 · 柔化构图</small></div>
+        <div class="el"><span class="el-no">05</span><svg class="el-art"><use href="#w-fern"/></svg><b>蕨叶</b><small>林下植被 · 背景叶影</small></div>
+        <div class="el"><span class="el-no">06</span><svg class="el-art"><use href="#w-track"/></svg><b>蹄印 / 爪印</b><small>动物痕迹 · 角标</small></div>
+        <div class="el"><span class="el-no">07</span><svg class="el-art"><use href="#w-feather"/></svg><b>羽毛</b><small>羽轴 + 羽枝 · 轻装饰</small></div>
+        <div class="el"><span class="el-no">08</span><svg class="el-art"><use href="#w-label"/></svg><b>标本标签</b><small>编号卡 · 图鉴秩序</small></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>排版建议</h3><span>Type Scale</span></div>
+      <div class="type-rows">
+        <div class="type-row"><span class="type-tag">H1 · 42/48 · 800 · .06em · UPPER</span><div class="t-h1">Field Notes / 雾林标本</div></div>
+        <div class="type-row"><span class="type-tag">H2 · 22/30 · 800 · .08em</span><div class="t-h2">安静也是一种力量</div></div>
+        <div class="type-row"><span class="type-tag">BODY · 13.5/1.8 · 400</span><div class="t-body">骨白正文在深墨上保持长时阅读的清晰度；标题字重从 900 降到 800、字距收紧，数字等宽对齐，状态仍由颜色 + 文字 + 形状三重编码。</div></div>
+        <div class="type-row"><span class="type-tag">CAPTION · 10.5 · .16em · UPPER</span><div class="t-cap">Field Notes / Layer 03</div></div>
+      </div>
+      <p class="demo-hint">不用发光、毛玻璃与硬投影；层级靠 1px 细线、留白与线稿建立，装饰线稿不做漂浮动画，动效尊重 prefers-reduced-motion。</p>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>组件与主题下拉</h3><span>Components / Select</span></div>
+      <div class="components">
+        <div class="comp"><span class="comp-label">Buttons</span><button class="s-btn s-btn-primary" type="button">主行动</button><button class="s-btn s-btn-ghost" type="button">次行动</button></div>
+        <div class="comp"><span class="comp-label">Input</span><input class="s-input" value="记录一条野外观察" readonly><p class="demo-hint">方角 + 2px 干叶金细压边，focus 用干叶金，无硬投影。</p></div>
+        <div class="comp"><span class="comp-label">Card</span><div class="s-card"><b>标本卡片</b><span>1px 细边 + 干叶金左压边 + 无投影，信息优先。</span></div></div>
+        <div class="comp spec-select-demo">
+          <span class="comp-label">Theme Select</span>
+          <div class="wb-select theme-pick is-pill">
+            <button class="wb-select-btn" type="button" aria-expanded="true"><span class="wb-select-label">雾林标本 · 自然图鉴</span><svg class="wb-select-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 5 5 5-5"/></svg></button>
+            <div class="wb-select-menu" role="listbox">
+              <button class="wb-select-option" data-value="light" role="option" type="button"><span class="wb-select-option-label">纸墨 · 浅色<small>暖纸色工业工作台</small></span></button>
+              <button class="wb-select-option" data-value="dark" role="option" type="button"><span class="wb-select-option-label">墨夜 · 深色<small>冷墨控制台</small></span></button>
+              <button class="wb-select-option" data-value="kawaii" role="option" type="button"><span class="wb-select-option-label">糖霜午睡 · 可爱<small>粉彩渐变与圆润小兽</small></span></button>
+              <button class="wb-select-option" data-value="wild" role="option" type="button" aria-selected="true"><span class="wb-select-option-label">雾林标本 · 自然图鉴<small>雾林山脊与复古动物图鉴</small></span></button>
+            </div>
+          </div>
+          <p class="demo-hint">菜单方角、细苔绿描边与菱形色标；选中项带 2px 干叶金左压边。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>背景纹理样张</h3><span>Layer 03</span></div>
+      <div class="texture-sample"><span>BACKGROUND TEXTURE · 18PX PAPER FIBER / MIST</span></div>
+    </div>
+  </section>
+
+  <footer class="spec-foot">
+    <p><b>落地说明</b>：两套皮肤实现于 <code>renderer/theme-skins.css</code>，与基准设计系统共用同一套语义 token；<code>&lt;html data-theme&gt;</code> 取 <code>light / dark / kawaii / wild</code> 四值。设置页「主题」由按钮改为 <code>UI.selectMenu</code> 下拉，菜单样式随皮肤变形，选项自带主题色标。主视觉与辅助元素同时出现在应用装饰层与设置页主题预览条。<b>雾林标本 v2</b> 按 Forestcore / 19 世纪自然史图鉴重做：移除正面凝视的眼睛，改为侧身鹿、层叠山脊、月轮与蕨叶线稿，配色降饱和、去掉硬投影与大面积警示橙；所有插画均为本地内联 SVG，不依赖外网图片（应用离线运行、零 CDN）。</p>
+    <p><b>可访问性</b>：所有装饰 <code>pointer-events:none</code> 且 <code>aria-hidden</code>；正文对比度最低 4.81:1（两套皮肤均 ≥ WCAG AA 4.5:1，雾林标本最低 5.91:1）；雾林线稿不做漂浮动画，可爱氛围动效在 <code>prefers-reduced-motion: reduce</code> 下完全关闭；下拉支持方向键、Enter、Esc 与焦点管理。</p>
+  </footer>
+</div>
+</body>
+</html>

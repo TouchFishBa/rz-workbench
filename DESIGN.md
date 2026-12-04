@@ -108,7 +108,7 @@
 | 字体 | 系统无衬线 UI + Cascadia/Consolas 等宽（仅日志与数字） | 离线可用、无 FOUT |
 | 缓动 | `cubic-bezier(.22,1,.36,1)` · 200ms | 指数缓出，无弹跳 |
 
-**动效只解释状态**：运行中状态点 2.4s 呼吸、日志行淡入 + 3px 位移、面板折叠高度过渡、按钮色彩过渡；`prefers-reduced-motion` 下全部关闭。状态同时由 **颜色 + 文字 + 卡片顶部状态条** 三重编码，不依赖颜色单独传达。深浅双主题，深色用更亮的分层表面而非简单反色。
+**动效只解释状态**：运行中状态点 2.4s 呼吸、日志行淡入 + 3px 位移、面板折叠高度过渡、按钮色彩过渡；`prefers-reduced-motion` 下全部关闭。状态同时由 **颜色 + 文字 + 卡片顶部状态条** 三重编码，不依赖颜色单独传达。基准是纸与墨深浅双主题，深色用更亮的分层表面而非简单反色；另叠加两套可选风格皮肤（`kawaii` 糖霜午睡 / `wild` 雾林标本），共四套主题，皮肤只换语义 token 与形状语言、不改 DOM 与信息密度（见 6.6）。
 
 ---
 
@@ -256,6 +256,13 @@ if (process.platform === 'win32' && entry.pid) {
   entry.child.kill('SIGTERM');
 }
 ```
+
+**应用退出时的清理**：以前 `before-quit` 只是同步调用 `wb.shutdown()` → `stopAll()` 发出异步 `taskkill` 就返回，Electron 随即退出并把尚未执行完的 `taskkill` 一起带走，导致 dev server 与终端窗口残留。现在：
+
+- `ProcessManager.drain(timeoutMs)` 等待每个运行中 `child` 的 `close` 事件，`stopAll()` 返回该 Promise；`killAllSync()` 用 `spawnSync('taskkill', ['/pid', …, '/t', '/f'])` 做同步兜底。
+- `Workbench.shutdown()` 改为异步且幂等：`await pm.stopAll()` → 若仍有残留再 `killAllSync()` → `kernel.destroy()`。
+- Electron `before-quit` 先 `e.preventDefault()`，等 `wb.shutdown()` 完成后再 `app.quit()`（`quitting` 守卫避免二次拦截）；`process.on('exit')` 再同步兜一次。Web 服务 `SIGINT/SIGTERM` 同样等待清理后才 `server.close()`。
+- 冒烟测试用两个真实 `node` 子进程验证 `stopAll()` 返回后 `runningIds()` 为空、每个都进入 `stopped`。
 
 ### 4.3 原子写入与目录校验（`core/store.js`）
 
@@ -409,7 +416,7 @@ npm test           # 核心链路冒烟测试（4 组）
 - **时间不再错位**：`util.parseDateTime()` 把「明天早上9点」「后天下午3点」解析成本机本地时间戳；system prompt 给出本地时区与今天 / 明天 / 后天 00:00 的毫秒锚点，替换易误导的裸 UTC ISO。表单 `datetime-local` 空值不再偷填 `Date.now()`。早期因 UTC+8 偏移存成 17:00 的记录由 `ModuleGenerator._repairTimes()` 一次性纠正并补 `remindAt`。
 - **状态不写死**：`schema.coerce()` 遇到枚举外的新值不再报 `VALIDATION_ERROR`，而是返回 `extraOption`，由 `BaseModule` 调 `registry.extendEnumOptions()` 持久化进自定义模块 schema；新增第 7 个工具 `propose_module_schema` 让模型提案新增状态，确认后走 `generator.modify()`；模块管理页的 enum 字段也能直接编辑选项。前端 `generic.js` 按状态分栏渲染看板，动态新增的状态自动多一列。
 - **到点提醒**：新增 `core/modules/reminder.js`，`createKernel` 只装配、不自动起定时器，由 Node 宿主（Workbench）与 Demo 显式 `start()`，纯 Node 测试不残留定时器。已触发记录存 `agent_reminders.json`，不污染业务数据；`reminder` 事件经 Workbench 事件总线 → Electron IPC / SSE / DemoBackend 三通道推给前端，Electron 另发系统 `Notification`，页面内再弹一张提醒弹窗。截止时间已过且未完成的事项自动改成「已过期」。
-- **刷新与状态一致性**：`shell.js::scheduleRefresh()` 每次刷新前重新 `loadRegistry()`；`rpc.js` 对写操作统一广播 `changed`；设置页删掉自带的 `lastCheck` 缓存，只信内核 `agent.brainStatus`（补 in-flight 去重与更完整的配置签名）；`ui-core.js::toast()` 按内容去重并限制同屏 3 条。聊天正文显式声明 `user-select:text`，可框选复制。这一条曾出现「源码改了但界面照旧选不了」：已开着的窗口 / `app.asar` 里的旧样式表不会因磁盘文件变化而重载，因此改为三层兜底 —— `shell.css` 声明 + `index.html` 内联 `!important` + `shell.js::ensureTextSelection()` 运行时注入（幂等），并由 `chat-copy-btn` 提供不依赖拖选的一键复制（Clipboard API 失败时降级 `execCommand`）。真实 Chromium 探针验证过 computed `user-select: text` 与 `Selection.toString()` 均能取到文字。
+- **刷新与状态一致性**：`shell.js::scheduleRefresh()` 每次刷新前重新 `loadRegistry()`；`rpc.js` 对写操作统一广播 `changed`；设置页删掉自带的 `lastCheck` 缓存，只信内核 `agent.brainStatus`（补 in-flight 去重与更完整的配置签名）；`ui-core.js::toast()` 按内容去重并限制同屏 3 条。聊天正文显式声明 `user-select:text`，可框选复制。这一条曾出现「源码改了但界面照旧选不了」：已开着的窗口 / `app.asar` 里的旧样式表不会因磁盘文件变化而重载，因此改为三层兜底 —— `shell.css` 声明 + `index.html` 内联 `!important` + `shell.js::ensureTextSelection()` 运行时注入（幂等）。**用户消息「框选没反应」的真因不是 `user-select`，而是 `.chat-msg.is-user .chat-bubble` 的背景与全局 `::selection` 高亮同为 `--accent-soft`、文字同为 `--text`，选中后视觉上毫无变化**；现给用户气泡内选区换 `--accent` / `--on-accent` 强对比配色，并同样写进内联样式与运行时注入。`chat-copy-btn` 一键复制按钮已移除，渲染时另对每条 `.chat-stream-text` 用 inline `!important` 强制可选中。真实 Chromium 探针验证过 computed `user-select: text` 与 `Selection.toString()` 均能取到文字。
 - **工具循环兜底**：连续 3 次完全相同的工具调用提前熔断；轮数耗尽且无最终文本时补发一次不带 tools 的收尾请求，避免本地小模型反复 `query_module` 后落到「我查了一下，但没能组织出回答」；兜底文案区分「查过但没总结」与「空回复」。
 - **图片输入**：输入框 `paste` / `drop` 读取图片并压缩成 dataURL（≤4 张），经 `agent.chat(images)` → `llm.encodeMessages()` 按 OpenAI `image_url` / Claude `image` base64 / Ollama `images` 三种协议编码；图片只随本轮请求发送，不落盘、不进对话历史。Web 模式请求体上限放宽到 12MB。
 
@@ -420,7 +427,8 @@ npm test           # 核心链路冒烟测试（4 组）
 ### 6.6 存储、备份与视觉
 
 - 模块数据与注册表：项目 `data/modules/*.json`（fs 原子写），Demo 用 `localStorage['wb_ws_*']`，测试用内存适配器；`data/` 已加入 `.gitignore`（仅保留 `.gitkeep` 占位），不进版本库。
-- 「设置」页统一收纳模型接入、数据备份 / 恢复、示例数据开关、清空对话与主题切换，覆盖全部模块；每模块另有导入导出、清空示例；记账额外导出 CSV。Agent 首页只保留对话与输入框，输入框底部一行工具栏承载大脑切换、工具数与运行指标，不堆叠状态条、统计卡、引导横幅与待办提示；`.chat-compose { flex:none }` 与 `.chat-scroll { min-height:120px }` 保证矮窗口下输入框不被压缩裁切。
+- 「设置」页统一收纳模型接入、数据备份 / 恢复、示例数据开关、清空对话与主题下拉，覆盖全部模块；每模块另有导入导出、清空示例；记账额外导出 CSV。Agent 首页只保留对话与输入框，输入框底部一行工具栏承载大脑切换、工具数与运行指标，不堆叠状态条、统计卡、引导横幅与待办提示；`.chat-compose { flex:none }` 与 `.chat-scroll { min-height:120px }` 保证矮窗口下输入框不被压缩裁切。
+- **双生皮肤**：`renderer/theme-skins.css` 以 `[data-theme=kawaii|wild]` 重定义全部语义 token 与形状语言（大圆角软阴影 / 方角细线、粉彩渐变圆点 / 雾气渐层与 18px 纸纤维），不改任何 DOM，四套主题由 `settings.set('ui.theme')` 白名单、`UiBridge.setTheme`、`WorkbenchShell.setTheme()` 与宿主 `updateSettings` 全链路贯通；设置页主题行用 `UI.selectMenu` 下拉（四选项带色标），菜单圆角 / 描边 / 色标形状随皮肤变形，主题预览条同步展示主视觉与 6 色板。`index.html` 的 `.theme-decor` 仅在皮肤启用时显示，纯装饰不接收指针事件。两套方案各 8 个独立元素、色彩规范（OKLCH）、元素组合与排版建议见 `brand/theme-showcase.html`，与应用共用同一份 token；对比度按 WCAG 公式实测：kawaii 正文 12.87:1 / 次级 4.81:1 / 主按钮 5.68:1，wild 正文 15.43:1 / 次级 5.91:1 / 主按钮 9.82:1 / 用户气泡 10.65:1，全部 ≥ AA 4.5:1。**v2 修订**：初版 wild 以巨大正面兽瞳为主视觉，长时间注视有凝视感、高饱和橙与硬投影也过强；按 impeccable 的 quieter 流程重做为「雾林标本」——侧身鹿 + 月轮 + 三层山脊 + 蕨叶线稿（Forestcore / 19 世纪自然史图鉴方向），降饱和、字重 900→800、去掉硬投影与漂浮动画，正面眼睛彻底移除。网上参考过 Forestcore 设计语言、Forest Floor 色板与 Wikimedia Commons 的公共领域动物雕版；因当前环境无法下载二进制图片、且应用离线零 CDN，最终全部以本地内联 SVG 落地。遗留 `legacy.html` iframe 现在也同步皮肤：`generic.js` 在 iframe URL 带上当前主题名，`legacy.html` 引入 `theme-skins.css` 并在首帧套用；`shell.js::forwardTheme()` 主动下发，iframe 加载完成后由 `app.js` 用 `__wbThemeRequest` 请求补发，嵌入态只听父消息且不写自己的 `localStorage`。项目卡片（`.project-row`）与日志控制台（保留深色以利长时阅读，仅色相跟随皮肤）都会随主题变化。
 - **旧界面嵌入去重**：`projects` 模块以 `legacy.html?embed=1` 挂载 iframe，`is-embed` 样式隐藏内层重复的品牌、主题按钮、窗口控制（`winControls`）、存储状态与冗余标题文字，只留「搜索 + 运行状态」一条 44px 工具条；外层同时隐藏该视图的标题栏并移除说明横幅。重复元素用 `display:none` 而非删除 DOM——`app.js` 仍绑定 `#themeBtn` / `#winControls` / `#modeLabel`，删节点会抛错。单独打开 `legacy.html`（不带参数）时仍是完整的独立旧界面。
 - **侧边栏折叠**：左上角按钮切换 `body.sidebar-collapsed`（`.shell` 由 240px 收到 64px，隐藏文字/计数/徽标只留 `.mod-icon`），状态存 `localStorage['wb_sidebar_collapsed']`；窄屏 <880px 本来就是图标态，<768px 侧边栏整体隐藏时按钮随之不可见。
 - **助理身份**：`agent_identity.json` 存 `{ name, avatar, avatarColor }`，`agent.identity` / `agent.identity.set` 读写；`_detectRename()` 在对话里识别「你叫 X / 以后叫你 X / 改名叫 X / 你名字改成 X / 名字设为 X」（排除「你叫什么名字」这类问句，也排除含「模块 / 页面」的模块改名），名字注入 `systemPrompt()`，并同步到侧边栏模块名、气泡头像与 6 套内联配色（`.avatar-c1..c6`）。这是工作台配置，不是模型的长期记忆。
@@ -431,7 +439,7 @@ npm test           # 核心链路冒烟测试（4 组）
 - **一句话多笔与全路径写入权限**：`intent.js` 的记账分支按 `[，,、;；]|还有|另外|再加|以及|顺便` 拆分片段、各自抽金额生成 `payloads[]`；`_buildPreview` 据此生成 `preview.batches[]`，前端渲染成多组字段，`confirm()` 按 `payloads` 批量写入。模型侧把 `proposal` 改为 `proposals[]`，一次回复里的多个写提案在自动模式逐条落库、在确认模式合并成一张多组预览卡。`_autoApplyIfNeeded()` 统一被主离线分支、**模型失败降级分支**与模型提案分支调用，修掉之前降级路径不遵守「自动写入」的漏洞。
 - **上下文边界**：每次请求携带前端 `history` 的最近 10 条（每条截断 2000 字），多轮工具结果只在本次请求内有效；刷新界面从 `agent.history` 恢复最近 60 条气泡（仅 role/content）。**没有跨会话的长期记忆**：无用户画像、偏好沉淀、摘要压缩或向量检索，系统提示词每次按当前时间、模块清单与助理名重建。对话记录本身存 `data/modules/data_agent.json`，可在设置里清空。
 - **示例数据默认关闭**：`registry.json` 的 `settings.seedSamples=false`，且每个模块记录 `seeded` 标记，因此工作台开箱为空、清空后重启不会重新注入。需要演示时由「设置 → 数据」通过 `registry.seedSamples` / `module.seedSamples` 显式开启或手动加载；`module.clearSamples` / `module.clearAll` 清空，注入的记录统一带 `_sample:true`。用户已登记的 `data/workbench.json` 项目数据不参与任何清空操作。
-- 图表全部手写内联 SVG（分组柱状图 / 环形饼图 / 折线趋势图），零外部框架、CDN、字体依赖；支出红、收入绿、货币 ¥。
+- 图表全部手写内联 SVG（分组柱状图 / 收入·支出双环形图），零外部框架、CDN、字体依赖；支出红、收入绿、货币 ¥。柱状图在每根非零柱顶显示紧凑金额（图例标注「单位：¥」，同一分组两根柱都有金额时收入标签上移一行避免重叠，图表顶部预留 12px 标签空间）；两个图表共用 `640×232` 视口，`.chart-box .panel-body` 用 flex 列布局、图例 `margin-top:auto` 贴底，保证左右两栏组件平齐。环形图左侧为收入分类、右侧为支出分类，各自中心显示合计，单一分类占 100% 时用描边圆环避免 SVG 弧线退化；「结余变化趋势」折线图按用户反馈移除——曲线信息量低，关键数值已由柱顶标签直接给出。
 - 前端交互遵循单向调用链：`交互 → 改数据 → refreshAll() → renderSidebar / renderHead / renderView / renderStatus`，渲染函数互不调用，杜绝循环刷新。
 - 响应式：窄屏侧边栏转底部 Tab，按钮 ≥44px、输入框 16px，适配 iPhone 底部安全区。
 
@@ -447,7 +455,7 @@ npm test           # 核心链路冒烟测试（4 组）
 | `renderer/legacy.html` | 旧界面原样保留，供 projects 模块 iframe 复用 |
 | `renderer/modules/*.js` | 四个模块界面、模块管理、动态模块通用界面、SVG 组件 |
 | `renderer/demo-kernel.js` | Demo 模式在浏览器内装配完整内核 |
-| `scripts/module-test.js` | 23 组架构测试（接口 / 生命周期 / 权限 / 意图 / 生成 / 持久化 / 同构 / 数据目录 / 示例策略 / 模型大脑 / 运行指标与预设 / 弹窗回调顺序 / 本地模型端点 / 工具能力探测 / 身份与多配置 / 图片头像与写入权限 / 新建配置与多笔写入 / 日志内容判级与无感刷新 / 配置编辑去重与删除不复活 / 状态缓存与主题下拉与 iframe 转发） |
+| `scripts/module-test.js` | 31 组架构测试（接口 / 生命周期 / 权限 / 意图 / 生成 / 持久化 / 同构 / 数据目录 / 示例策略 / 模型大脑 / 运行指标与预设 / 弹窗回调顺序 / 本地模型端点 / 工具能力探测 / 身份与多配置 / 图片头像与写入权限 / 新建配置与多笔写入 / 日志内容判级与无感刷新 / 配置编辑去重与删除不复活 / 状态缓存与主题下拉与 iframe 转发 / 时间解析与动态状态 / 流式输出与用户消息框选高亮 / 双生皮肤与四主题下拉 / 账目图表柱顶金额与移除折线 / 双环形饼图与 iframe 主题同步 / 退出清理与可爱皮肤卡片横条 / 模块宇宙管理页 RPC 信封契约） |
 
 **iframe 桥接坑**：`renderer/legacy.html` 被工作台以 iframe 嵌入时，Electron 默认不把 preload 注入子框架，旧页面拿不到 `window.workbench` 会退化成 `demo` 模式，显示出 `demo.js` 里的 8 个模拟项目而不是真实登记的项目。修复为两层：`electron/main.js` 开启 `nodeIntegrationInSubFrames: true`；`renderer/api.js` 在检测到父页面已有真实 `WB` 时直接复用父页面实例（`invoke` / `on` / `mode` 全量代理）。两种运行形态都已实测：iframe 的 `body.dataset.mode` 为 `electron` / `web`，演示徽标隐藏，项目数为 `data/workbench.json` 里的真实条数。**另一个坑**：preload 注入子框架只解决了「能调用」，`webContents.send` 的事件仍然只到主框架；所以后端事件由主框架 `postMessage` 转发，嵌入态不再自行订阅（详见 1.3 无感状态更新）。
 
@@ -520,7 +528,7 @@ begin → 校验(权限 + 路径) → 写快照 snap_<changeId> → 逐 op 执�
 
 ### 7.5 自定义工作台流程与三端形态
 
-用户自然语言 → `systemPrompt`（12 条业务规则 + `_promptAddendum()` 的模块宇宙说明）→ 模型调用 26 个工具之一 → `tools.js::execute` 的 default 分支委托 `AgentOps.execute` → 权限裁决 → 事务 → 审计 → 回填 `changeId`。写操作不再需要人工确认，安全性由「沙箱 + 事务 + 可回滚」替代。管理页 `renderer/modules/universe.js` 提供模块目录、内联 SVG 依赖图、审计时间线、首屏导出/导入备份与一键回滚；渲染函数互不调用，统一由 `refreshAll()` 调度。
+用户自然语言 → `systemPrompt`（12 条业务规则 + `_promptAddendum()` 的模块宇宙说明）→ 模型调用 26 个工具之一 → `tools.js::execute` 的 default 分支委托 `AgentOps.execute` → 权限裁决 → 事务 → 审计 → 回填 `changeId`。写操作不再需要人工确认，安全性由「沙箱 + 事务 + 可回滚」替代。管理页 `renderer/modules/universe.js` 提供模块目录、内联 SVG 依赖图、审计时间线、首屏导出/导入备份与一键回滚；渲染函数互不调用，统一由 `refreshAll()` 调度。**RPC 契约**：`shell.js#rpc` 负责校验 `{success,data,error}` 信封、失败抛 `Error`、成功只返回 `data`；所有页面（含管理页）必须直接消费该返回值，不得再判一次 `success` 或再取一层 `data`。管理页曾因二次解包导致首屏恒定抛「操作失败」，现由第 30 组测试锁定，且工具调用的错误信息统一带工具名前缀便于定位。
 
 **流式输出链路**：前端 `send()` 生成 `turnId` 并先插入一条 `.is-streaming` 占位气泡 → `agent.chat({stream:true, turnId})` → `rpc.js` 从 `kernel.emit`（宿主 `onEvent` 注入的同进程函数，不能进 RPC payload）构造 `onDelta / onToolCalls / onReasoning` → `llm.js` 带 `stream:true` 请求并逐帧解析 SSE → `chat-stream` 事件经 Electron `wb:event` / Web SSE / Demo `emit` 三种通道到界面 → `appendDelta()` 只改最后一条气泡的 `.chat-stream-text` 文本节点 → Promise resolve 后 `finishTurn()` 用完整 `reply` 覆盖并 `paint()` 一次补齐引用与工具轨迹。事件带 `turnId`，多端广播也不会串台；`chat-stream` 绝不能复用 `change`（会触发 `scheduleRefresh`，使 `ctx.isStale()` 失效并冲掉正在输入的草稿）。超时策略：`timeoutMs` 只覆盖「连上并拿到响应头」，流式期间放宽到 ≥180s，避免长回复被 30 秒掐断。
 
@@ -534,9 +542,9 @@ begin → 校验(权限 + 路径) → 写快照 snap_<changeId> → 逐 op 执�
 
 ### 7.6 验证用例与冒烟清单
 
-`scripts/universe-test.js`（12 组，`npm run test:universe`）覆盖：沙箱八类越界、用户/工作区隔离、七类模块 CRUD 与组合/循环检测/反应式去激活、full 与 legacy 权限对比、全局感知与代码引用、哈希链篡改检出、事务中途失败全回滚、undo / 稳定点 / 按步回滚 / 回滚可审计、端到端 Agent 工具链（含回滚后文件消失）、RPC 备份恢复、独立 CLI、前端单向调用链静态冒烟。
+`scripts/universe-test.js`（13 组，`npm run test:universe`）覆盖：沙箱八类越界、用户/工作区隔离、七类模块 CRUD 与组合/循环检测/反应式去激活、full 与 legacy 权限对比、全局感知与代码引用、哈希链篡改检出、事务中途失败全回滚、undo / 稳定点 / 按步回滚 / 回滚可审计、端到端 Agent 工具链（含回滚后文件消失）、RPC 备份恢复、独立 CLI、前端单向调用链静态冒烟。
 
-`npm test` = 冒烟 4/4 + 模块架构 24/24 + 模块宇宙 12/12；`npm run check` 校验全部 54 个 JS。真实 fs 链路另行验证：写盘 → 读回 → 越界拒绝 → `node scripts/rollback.js undo <id>` 恢复文件 → 审计链完整。
+`npm test` = 冒烟 4/4 + 模块架构 31/31 + 模块宇宙 13/13 + controller / logs / gating / body 四个专项；`npm run check` 校验全部 66 个 JS。真实 fs 链路另行验证：写盘 → 读回 → 越界拒绝 → `node scripts/rollback.js undo <id>` 恢复文件 → 审计链完整。
 
 **交付前冒烟清单**：① 调用链无环（6 个渲染函数只被 `refreshAll` 调用）② 初始化链路通畅 ③ DOM 元素存在 ④ 空数据不崩（首次 `seedSystem`）⑤ 日期与 seq 边界 ⑥ 事件绑定在渲染后 ⑦ 变量作用域 ⑧ 模块数与规模合规（本期 6 个子系统按骨架→增量写入完成，每步保持可运行）。
 

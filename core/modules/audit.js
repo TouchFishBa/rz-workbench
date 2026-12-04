@@ -19,6 +19,7 @@
   const AUDIT_KEY = 'universe_audit';
   const SNAP_PREFIX = 'universe_snap_';
   const GENESIS = '00000000';
+  const crypto = typeof module === 'object' && module.exports ? require('node:crypto') : null;
 
   /** FNV-1a 32bit：零依赖的哈希链 */
   function fnv(text) {
@@ -30,26 +31,36 @@
     }
     return ('00000000' + h.toString(16)).slice(-8);
   }
+  function snapshotDigest(snap) {
+    const text = JSON.stringify(snap);
+    return crypto ? 'sha256:' + crypto.createHash('sha256').update(text).digest('hex') : 'fnv:' + fnv(text);
+  }
   function emptyState() { return { version: 1, seq: 0, head: GENESIS, events: [], stables: [] }; }
 
   class AuditService {
     constructor(options) {
       const o = options || {};
       this.adapter = o.adapter;
+      this.control = o.controlAdapter || o.adapter;
       this.guard = o.guard;
       this.permission = o.permission || null;   // 由 createKernel 在装配完成后注入
       this.registry = o.registry || null;       // 事务/回滚后同步运行时模块元数据
-      if (!St.readJson(this.adapter, AUDIT_KEY, null)) St.writeJson(this.adapter, AUDIT_KEY, emptyState());
+      if (this.control.get(AUDIT_KEY) === null) St.writeJson(this.control, AUDIT_KEY, emptyState());
+      else this._state();
     }
     _state() {
-      const s = St.readJson(this.adapter, AUDIT_KEY, null);
-      return s && Array.isArray(s.events) ? s : emptyState();
+      const s = St.readJson(this.control, AUDIT_KEY, null);
+      if (!s || !Array.isArray(s.events) || !Array.isArray(s.stables)) E.raise('ROLLBACK_FAILED', '审计存储不可用或内容损坏');
+      return s;
     }
-    _save(state) { St.writeJson(this.adapter, AUDIT_KEY, state); }
+    _save(state) { St.writeJson(this.control, AUDIT_KEY, state); }
     /** 文档事务（含回滚）落地后，把模块名/说明覆盖同步到运行时 registry 并刷新侧边栏 */
-    _syncRuntime() {
+    _syncRuntime(reloadRegistry) {
       if (this.registry && typeof this.registry.applyOverrides === 'function') {
-        try { this.registry.applyOverrides(); } catch { /* 同步失败不影响事务结果 */ }
+        try {
+          if (reloadRegistry) this.registry.syncFromDisk();
+          else this.registry.applyOverrides();
+        } catch { /* 同步失败不影响事务结果 */ }
       }
     }
 
@@ -61,22 +72,31 @@
       }
       if (op.type === 'file') {
         if (op.after === null || op.after === undefined) return this.guard.remove(op.rel);
-        return this.guard.write(op.rel, op.after);
+        return this.guard.write(op.rel, op.after, op.matchBefore ? op.before : undefined);
       }
       return E.fail('INVALID_PARAMS', `未知变更类型：${op.type}`);
     }
     /** 显式逆：把 op 恢复到写之前的状态 */
     _restore(op) {
-      try {
-        if (op.type === 'doc') {
-          if (op.before === null || op.before === undefined) this.adapter.remove(op.key);
-          else St.writeJson(this.adapter, op.key, op.before);
-        } else if (op.type === 'file') {
-          if (op.before === null || op.before === undefined) this.guard.remove(op.rel);
-          else this.guard.write(op.rel, op.before);
-        }
-        return true;
-      } catch { return false; }
+      return E.attempt(() => this._exec({ ...op, before: op.after, after: op.before }));
+    }
+    _failApply(message, applied, snapKey) {
+      let restored = 0;
+      for (let i = applied.length - 1; i >= 0; i--) {
+        if (E.isOk(this._restore(applied[i]))) restored++;
+      }
+      if (restored === applied.length) {
+        try { this.control.remove(snapKey); } catch { /* 保留快照供诊断 */ }
+      }
+      return E.fail('TRANSACTION_FAILED', `${message}，恢复 ${restored}/${applied.length} 步`);
+    }
+    _failUndo(message, reverted) {
+      let reapplied = 0;
+      for (const op of reverted) {
+        if (E.isOk(E.attempt(() => this._exec(op)))) reapplied++;
+      }
+      const details = reapplied < reverted.length ? `，已撤销的步骤仅重新应用 ${reapplied}/${reverted.length} 项` : '';
+      return E.fail('ROLLBACK_FAILED', message + details);
     }
     _targets(ops) {
       return ops.map((o) => ({
@@ -94,38 +114,45 @@
       return ev;
     }
 
+    _authorize(ops, meta) {
+      if (this.permission) {
+        const allowed = this.permission.authorize({
+          actor: meta.actor || 'user', action: 'write', targets: this._targets(ops), reason: meta.reason,
+        });
+        if (!E.isOk(allowed)) return allowed;
+      }
+      for (const op of ops) {
+        if (op.type === 'doc') {
+          if (St.isControlKey(op.key)) return E.fail('AUDIT_PROTECTED', '宿主控制状态不能直接改写');
+        } else if (op.type === 'file') {
+          const allowed = this.guard.assertWritable(op.rel);
+          if (!E.isOk(allowed)) return allowed;
+        } else return E.fail('INVALID_PARAMS', `未知变更类型：${op.type}`);
+      }
+      return E.ok();
+    }
+
     /**
      * 执行一批原子变更。ops:
      *   {type:'doc',  key, before, after}   after=null 表示删除文档
      *   {type:'file', rel, before, after}   before=null 表示新建文件，after=null 表示删除
+     *   matchBefore 表示写入前检查磁盘内容仍与快照一致
      */
     apply(meta, ops) {
       const m = meta || {};
       const list = Array.isArray(ops) ? ops : [];
       if (!list.length) return E.fail('INVALID_PARAMS', '没有需要执行的变更');
       const scope = this.guard.scope();
-      if (this.permission) {
-        const p = this.permission.authorize({
-          actor: m.actor || 'user', action: 'write', targets: this._targets(list), reason: m.reason,
-        });
-        if (!E.isOk(p)) return p;
-      }
-      // 纵深防御：即使没装 PermissionGuard，也逐项校验路径与保护目录
-      for (const op of list) {
-        if (op.type === 'doc') {
-          if (/^universe_(audit|snap_)/.test(U.str(op.key))) return E.fail('AUDIT_PROTECTED', '审计状态不能直接改写');
-        } else if (op.type === 'file') {
-          const r = this.guard.assertWritable(op.rel);
-          if (!E.isOk(r)) return r;
-        } else return E.fail('INVALID_PARAMS', `未知变更类型：${op.type}`);
-      }
+      const allowed = this._authorize(list, m);
+      if (!E.isOk(allowed)) return allowed;
 
       const state = U.clone(this._state());
       const seq = state.seq + 1;
       const changeId = 'chg_' + U.uid('c');
       const snapKey = SNAP_PREFIX + changeId;
       const snapshot = { changeId, seq, at: Date.now(), scope, ops: U.clone(list) };
-      St.writeJson(this.adapter, snapKey, snapshot);
+      try { St.writeJson(this.control, snapKey, snapshot); }
+      catch (err) { return E.fail('TRANSACTION_FAILED', `快照写入失败：${err.message}`); }
 
       const done = [];
       for (const op of list) {
@@ -134,9 +161,7 @@
         catch (err) { r = E.fail('TRANSACTION_FAILED', err && err.message ? err.message : String(err)); }
         if (!E.isOk(r)) {
           // 事务失败：LIFO 撤销已执行的每一步
-          for (let i = done.length - 1; i >= 0; i--) this._restore(done[i]);
-          try { this.adapter.remove(snapKey); } catch { /* noop */ }
-          return E.fail('TRANSACTION_FAILED', `第 ${done.length + 1} 步失败（${r.error.message}），已自动回滚 ${done.length} 步`);
+          return this._failApply(`第 ${done.length + 1} 步失败（${r.error.message}）`, done, snapKey);
         }
         done.push(op);
       }
@@ -145,11 +170,12 @@
         seq, kind: 'change', changeId, at: Date.now(),
         actor: m.actor || 'user', userId: scope.userId, workspaceId: scope.workspaceId,
         tool: U.str(m.tool, 60) || 'unknown', reason: U.str(m.reason, 500),
-        targets: this._targets(list), snapshot: snapKey, status: 'applied',
+        targets: this._targets(list), snapshot: snapKey, snapshotDigest: snapshotDigest(snapshot), status: 'applied',
       };
       const ev = this._append(state, core);
-      this._save(state);
-      this._syncRuntime();
+      try { this._save(state); }
+      catch (err) { return this._failApply(`审计写入失败：${err.message}`, done, snapKey); }
+      this._syncRuntime(core.tool === 'cloud.backup.restore' && list.some(op => op.type === 'doc' && op.key === 'registry'));
       return E.ok({ changeId, seq, hash: ev.hash, targets: core.targets, applied: done.length });
     }
 
@@ -187,7 +213,7 @@
         let core;
         try { core = JSON.parse(e.core); }
         catch { return E.fail('ROLLBACK_FAILED', `审计链第 ${e.seq} 步内容损坏`); }
-        const same = ['seq', 'kind', 'at', 'actor', 'userId', 'workspaceId', 'tool', 'reason', 'status']
+        const same = ['seq', 'kind', 'at', 'actor', 'userId', 'workspaceId', 'tool', 'reason', 'status', 'snapshotDigest']
           .every((k) => JSON.stringify(core[k]) === JSON.stringify(e[k]))
           && JSON.stringify(core.targets) === JSON.stringify(e.targets);
         if (!same || e.prevHash !== head || fnv(head + '|' + e.core) !== e.hash) {
@@ -198,14 +224,28 @@
       return E.ok({ ok: true, length: s.events.length, head, integrity: 'intact' });
     }
 
-    _restoreSnapshot(changeId) {
-      const snap = St.readJson(this.adapter, SNAP_PREFIX + changeId, null);
-      if (!snap || !Array.isArray(snap.ops)) return E.fail('CHANGE_NOT_FOUND', `快照缺失：${changeId}`);
-      const ops = snap.ops;
+    _restoreSnapshot(ops, meta) {
+      const allowed = this._authorize(ops, meta || {});
+      if (!E.isOk(allowed)) return allowed;
+      const restored = [];
       for (let i = ops.length - 1; i >= 0; i--) {
-        if (!this._restore(ops[i])) return E.fail('ROLLBACK_FAILED', `第 ${i + 1} 步恢复失败`);
+        const op = ops[i];
+        const current = E.attempt(() => op.type === 'file'
+          ? this.guard.read(op.rel) : E.ok(JSON.parse(this.adapter.get(op.key) ?? 'null')));
+        const failure = `第 ${i + 1} 步恢复失败`;
+        if (!E.isOk(current)) {
+          return this._failUndo(`${failure}（${current.error.message}）`, restored.reverse());
+        }
+        if (JSON.stringify(current.data) !== JSON.stringify(op.after ?? null)) {
+          return this._failUndo(`${failure}（目标已发生其他改动：${op.rel || op.key}）`, restored.reverse());
+        }
+        const result = this._restore(op);
+        if (!E.isOk(result)) {
+          return this._failUndo(`${failure}（${result.error.message}）`, restored.reverse());
+        }
+        restored.push(op);
       }
-      return E.ok({ restored: ops.length, scope: snap.scope });
+      return E.ok({ restored: ops.length });
     }
     _appendAction(kind, meta, extra) {
       const state = U.clone(this._state());
@@ -226,20 +266,35 @@
       const ev = this.get(changeId);
       if (!E.isOk(ev)) return ev;
       if (this.isUndone(changeId)) return E.fail('CHANGE_NOT_FOUND', `变更 ${changeId} 已被撤销`);
-      const snap = St.readJson(this.adapter, SNAP_PREFIX + changeId, null);
-      if (snap && snap.scope) {
-        if (snap.scope.workspaceId !== this.guard.scope().workspaceId) {
-          return E.fail('CROSS_WORKSPACE_DENIED', '不能撤销其它工作区的变更');
-        }
-        if (snap.scope.userId !== this.guard.scope().userId) {
-          return E.fail('CROSS_USER_DENIED', '不能撤销其它用户的变更');
+      const snap = St.readJson(this.control, SNAP_PREFIX + changeId, null);
+      if (!snap || !Array.isArray(snap.ops)) return E.fail('CHANGE_NOT_FOUND', `快照缺失：${changeId}`);
+      const scope = this.guard.scope();
+      if (ev.data.workspaceId !== scope.workspaceId || snap.scope?.workspaceId !== scope.workspaceId) {
+        return E.fail('CROSS_WORKSPACE_DENIED', '不能撤销其它工作区的变更');
+      }
+      if (ev.data.userId !== scope.userId || snap.scope?.userId !== scope.userId) {
+        return E.fail('CROSS_USER_DENIED', '不能撤销其它用户的变更');
+      }
+      if (snap.changeId !== changeId || snap.seq !== ev.data.seq || JSON.stringify(this._targets(snap.ops)) !== JSON.stringify(ev.data.targets)) {
+        return E.fail('ROLLBACK_FAILED', '快照与审计事件不匹配');
+      }
+      // 旧版审计事件没有快照摘要，仍可通过目标及当前状态校验撤销。
+      if (ev.data.snapshotDigest) {
+        const core = E.attempt(() => E.ok(JSON.parse(ev.data.core)));
+        if (!E.isOk(core) || core.data.snapshotDigest !== ev.data.snapshotDigest || snapshotDigest(snap) !== ev.data.snapshotDigest) {
+          return E.fail('ROLLBACK_FAILED', '快照内容校验失败');
         }
       }
-      const r = this._restoreSnapshot(changeId);
+      const r = this._restoreSnapshot(snap.ops, meta);
       if (!E.isOk(r)) return r;
-      const action = this._appendAction('undo', Object.assign({ tool: 'undo', actor: (meta && meta.actor) || 'user' }, meta || {}),
-        { targetChangeId: changeId, restored: r.data.restored });
-      this._syncRuntime();   // 回滚覆盖配置后，运行时模块名也要跟着恢复
+      let action;
+      try {
+        action = this._appendAction('undo', { tool: 'undo', ...meta }, { targetChangeId: changeId, restored: r.data.restored });
+      } catch (err) {
+        return this._failUndo(`审计写入失败：${err.message}`, snap.ops);
+      }
+      this._syncRuntime(ev.data.tool === 'cloud.backup.restore' &&
+        snap.ops.some(op => op.type === 'doc' && op.key === 'registry'));
       return E.ok({ changeId, undone: true, event: action.seq, restored: r.data.restored });
     }
 

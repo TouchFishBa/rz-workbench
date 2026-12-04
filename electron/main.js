@@ -1,11 +1,21 @@
 'use strict';
 /** Electron 外壳：原生目录选择器 + IPC 路由 + 事件推送 */
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, shell, Notification } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, Notification, safeStorage } = require('electron');
 const { Workbench, StoreError } = require('../core');
+const { Storage } = require('../core/modules').WBCore;
+const { allowsWorkbenchFrame } = require('../core/transport-trust');
+const { registerBrowserProtocol, runBrowserProbe, runImageProbe } = require('./engineering-browser');
+const { createCloudSessionStore, createBalanceKeyStore } = require('./cloud-session');
+
+registerBrowserProtocol();
+
+const RENDERER_ROOT = path.join(__dirname, '..', 'renderer');
 
 let win = null;
 let wb = null;
+let modeStore;
+let cloudSession;
 let splash = null;
 
 const SPLASH_MIN_MS = 2100;   // 过场最短停留，避免一闪而过
@@ -48,6 +58,15 @@ function dismissSplash() {
 }
 
 const routes = {
+  'cloud.mode.get': () => Storage.readJson(modeStore, 'cloud_startup_mode', null),
+  'cloud.mode.set': (mode) => {
+    if (mode !== 'local' && mode !== 'cloud') throw new StoreError('无效的使用模式', 'INVALID_MODE');
+    Storage.writeJson(modeStore, 'cloud_startup_mode', mode);
+    return true;
+  },
+  'cloud.session.get': () => cloudSession.read(),
+  'cloud.session.set': (record) => cloudSession.write(record),
+  'cloud.backup.restore': (bundle) => require('../core/cloud-backup').restoreCloudBackup(wb.kernel, bundle),
   'capabilities': () => ({ nativePicker: true, mode: 'electron', platform: process.platform }),
   'snapshot': () => wb.getSnapshot(),
   'project.create': (input) => wb.createProject(input),
@@ -67,6 +86,12 @@ const routes = {
   'folder.inspect': (p) => wb.inspectFolder(p),
   'folder.browse': (p) => wb.browse(p),
   'folder.pick': (opts) => wb.chooseFolders(opts),
+  'skills.pickZip': async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择 Skill ZIP 安装包', properties: ['openFile', 'dontAddToRecent'], filters: [{ name: 'ZIP', extensions: ['zip'] }],
+    });
+    return result.canceled ? '' : result.filePaths[0];
+  },
   'settings.update': (patch) => wb.updateSettings(patch),
   // 可插拔模块统一入口：方法名 + payload，由 Workbench.rpc 分发
   'rpc': (method, payload) => wb.rpc(method, payload),
@@ -105,7 +130,7 @@ function createWindow() {
     },
   });
   const startedAt = Date.now();
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadFile(path.join(RENDERER_ROOT, 'index.html'));
 
   const reveal = () => {
     const wait = Math.max(0, SPLASH_MIN_MS - (Date.now() - startedAt));
@@ -121,7 +146,7 @@ function createWindow() {
 
   win.on('closed', () => { win = null; });
 
-  for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream']) {
+  for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream', 'ui-command', 'engineering-change']) {
     wb.on(type, (payload) => {
       if (win && !win.isDestroyed()) win.webContents.send('wb:event', { type, payload });
     });
@@ -145,9 +170,12 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  // 下面这个 C 盘路径只是「只读迁移源」：旧版遗留数据会被复制进项目 data/，
-  // 应用此后只读写项目根 data/，不再写入用户主目录。
-  wb = new Workbench({ migrateFrom: [path.join(app.getPath('userData'), 'workbench.json')] });
+  // 旧版开发态数据仍可通过 Workbench 的迁移入口读取，安装版由安装器保留旧数据。
+  wb = new Workbench({ migrateFrom: [path.join(app.getPath('userData'), 'workbench.json')],
+    browserProbe: runBrowserProbe, imageProbe: runImageProbe, onReleaseHandoff: () => app.quit(), desktopSkills: true,
+    balanceKeyStore: directory => createBalanceKeyStore(directory, safeStorage) });
+  modeStore = new Storage.FsAdapter(wb.controlDir);
+  cloudSession = createCloudSessionStore(wb.controlDir, safeStorage);
 
   // 系统原生文件夹选择器：openDirectory 保证不能选文件
   wb.pickFolders = async ({ multiple = true, defaultPath } = {}) => {
@@ -161,8 +189,14 @@ app.whenReady().then(() => {
     return result.canceled ? [] : result.filePaths;
   };
 
-  ipcMain.handle('wb:invoke', async (_event, method, ...args) => {
+  ipcMain.handle('wb:invoke', async (event, method, ...args) => {
     try {
+      if (!allowsWorkbenchFrame(event, win?.webContents, RENDERER_ROOT)) {
+        throw new StoreError('仅工作台界面可以调用宿主接口', 'PERMISSION_DENIED');
+      }
+      if (typeof method === 'string' && method.startsWith('cloud.') && event.senderFrame?.frameTreeNodeId !== win.webContents.mainFrame.frameTreeNodeId) {
+        throw new StoreError('云端账号接口仅向工作台主页面开放', 'PERMISSION_DENIED');
+      }
       const fn = routes[method];
       if (!fn) throw new StoreError(`未知接口：${method}`, 'UNKNOWN_METHOD');
       return { ok: true, data: await fn(...args) };
@@ -176,5 +210,18 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('before-quit', () => { if (wb) wb.shutdown(); });
+let quitting = false;
+app.on('before-quit', (e) => {
+  if (quitting || !wb) return;
+  quitting = true;
+  e.preventDefault();   // 先别退出：等所有项目与终端的进程树真正结束
+  Promise.resolve(wb.shutdown())
+    .catch(() => { /* 退出流程不能被清理异常卡住 */ })
+    .finally(() => {
+      try { wb.pm.killAllSync(); } catch { /* noop */ }
+      app.quit();       // 二次进入 before-quit 时由 quitting 守卫放行
+    });
+});
+// 极端情况（绕过 before-quit 的退出）用同步 taskkill 再兜一次底
+process.on('exit', () => { try { if (wb) wb.pm.killAllSync(); } catch { /* noop */ } });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -1,0 +1,475 @@
+/* ============================================================
+ * MY DESK · 双生皮肤 / Duality Skins
+ *
+ * 纸与墨（light / dark）是工作台的基准设计系统；这里叠加两套完整的
+ * 「风格皮肤」：糖霜午睡 kawaii 与 雾林标本 wild。
+ * 皮肤只重定义语义 token 与形状语言，不改 DOM、不改信息密度，
+ * 因此所有既有模块、弹窗、表格、下拉框都自动继承同一套视觉。
+ *
+ * 层级：主视觉（主题预览卡 / 规范页 Hero） → 辅助元素（角色、云朵、
+ * 星星、蕨叶、爪印、羽毛、山脊） → 背景纹理（渐变 + 纸纤维 / 糖霜圆点）。
+ * wild 采用 Forestcore / 19 世纪自然史图鉴方向：侧身动物与雾林山脊，
+ * 不再出现正面凝视的眼睛；配色降饱和，装饰更安静。
+ * 全部装饰 pointer-events:none、aria-hidden，正文对比度始终 ≥ 4.5:1。
+ * ============================================================ */
+
+/* ------------------------------------------------------------
+ * 1. 语义 Token · 糖霜午睡 / Candy Nap
+ *    高饱和粉彩（不是低饱和莫兰迪），暖调柔和渐变，深莓色承担文字与主行动
+ * ------------------------------------------------------------ */
+[data-theme="kawaii"],
+.skin-kawaii {
+  color-scheme: light;
+
+  /* 表面：奶油粉白 → 粉彩，暖调中性，绝非纯白 / 纯灰 */
+  --paper:          oklch(97.5% 0.018 350);
+  --surface:        oklch(99.2% 0.010 350);
+  --surface-sunk:   oklch(94.0% 0.038 350);
+  --surface-hover:  oklch(95.5% 0.048 15);
+  --ink:            oklch(30% 0.055 350);
+  --ink-2:          oklch(42% 0.065 350);
+  --ink-3:          oklch(54% 0.060 350);
+  --line:           oklch(88% 0.048 350);
+  --line-strong:    oklch(79% 0.080 350);
+  --accent:         oklch(53% 0.190 355);
+  --accent-hover:   oklch(46% 0.190 355);
+  --accent-soft:    oklch(91% 0.075 350);
+  --on-accent:      oklch(99% 0.008 350);
+  --ok:             oklch(58% 0.135 155);
+  --ok-soft:        oklch(92% 0.070 165);
+  --err:            oklch(55% 0.190 20);
+  --err-soft:       oklch(93% 0.055 20);
+  --warn:           oklch(68% 0.135 70);
+  --warn-soft:      oklch(94% 0.060 80);
+  --info:           oklch(56% 0.110 250);
+  --info-soft:      oklch(92% 0.045 245);
+
+  --bg: var(--paper);
+  --panel: var(--surface);
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --border: var(--line);
+  --focus: var(--accent);
+
+  /* 糖果色板：主色 / 辅助色 / 强调 */
+  --skin-1: oklch(88% 0.145 350);   /* 草莓粉 */
+  --skin-2: oklch(92% 0.130 75);    /* 蜜桃奶油 */
+  --skin-3: oklch(89% 0.115 195);   /* 薄荷糖 */
+  --skin-4: oklch(88% 0.115 300);   /* 薰衣草 */
+  --skin-5: oklch(90% 0.120 230);   /* 棉花糖蓝 */
+  --skin-6: oklch(53% 0.190 355);   /* 深莓 · 强调 */
+  --skin-grad: linear-gradient(128deg,
+      oklch(93% 0.085 350) 0%, oklch(94% 0.095 55) 28%,
+      oklch(93% 0.075 135) 55%, oklch(91% 0.085 245) 78%,
+      oklch(92% 0.090 310) 100%);
+  --skin-edge: oklch(79% 0.080 350);
+  --skin-shadow: 0 8px 22px oklch(58% 0.13 350 / .16), 0 2px 6px oklch(58% 0.13 350 / .10);
+
+  /* 形状语言：大圆角、软阴影、贴纸式描边 */
+  --r-sm: 9px; --r-md: 15px; --r-lg: 22px;
+  --shadow-sm: var(--skin-shadow);
+  --shadow-md: 0 14px 34px oklch(58% 0.13 350 / .20), 0 3px 8px oklch(58% 0.13 350 / .10);
+  --skin-display-weight: 850;
+  --skin-display-spacing: -.025em;
+  --skin-display-transform: none;
+}
+
+/* ------------------------------------------------------------
+ * 2. 语义 Token · 雾林标本 / Field Notes
+ *    Forestcore 深林绿 + 树皮褐 + 骨白，干叶金做唯一克制点缀。
+ *    饱和度整体下调、去掉大面积熔岩橙与硬投影，力量来自构图而非刺激。
+ * ------------------------------------------------------------ */
+[data-theme="wild"],
+.skin-wild {
+  color-scheme: dark;
+
+  --paper:          oklch(19% 0.016 150);
+  --surface:        oklch(24% 0.018 150);
+  --surface-sunk:   oklch(16% 0.014 150);
+  --surface-hover:  oklch(29% 0.020 148);
+  --ink:            oklch(94% 0.010 85);
+  --ink-2:          oklch(78% 0.018 85);
+  --ink-3:          oklch(66% 0.020 85);
+  --line:           oklch(34% 0.018 150);
+  --line-strong:    oklch(45% 0.024 145);
+  --accent:         oklch(80% 0.085 85);
+  --accent-hover:   oklch(86% 0.080 85);
+  --accent-soft:    oklch(32% 0.030 85);
+  --on-accent:      oklch(19% 0.016 150);
+  --ok:             oklch(74% 0.075 145);
+  --ok-soft:        oklch(27% 0.030 145);
+  --err:            oklch(68% 0.115 35);
+  --err-soft:       oklch(28% 0.040 35);
+  --warn:           oklch(80% 0.085 85);
+  --warn-soft:      oklch(30% 0.030 80);
+  --info:           oklch(72% 0.065 230);
+  --info-soft:      oklch(27% 0.030 230);
+
+  --bg: var(--paper);
+  --panel: var(--surface);
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --border: var(--line);
+  --focus: var(--accent);
+
+  /* 林地色板：雾墨 / 苔影 / 蕨绿 / 枯木 / 干叶金 / 赤陶 */
+  --skin-1: oklch(19% 0.016 150);   /* 雾墨绿 */
+  --skin-2: oklch(27% 0.022 148);   /* 苔影 */
+  --skin-3: oklch(39% 0.032 135);   /* 蕨绿 */
+  --skin-4: oklch(62% 0.035 80);    /* 枯木褐 */
+  --skin-5: oklch(80% 0.085 85);    /* 干叶金 · 主点缀 */
+  --skin-6: oklch(64% 0.110 45);    /* 赤陶 · 次点缀 */
+  --skin-bone: oklch(94% 0.010 85); /* 骨白 */
+  --skin-grad: linear-gradient(118deg,
+      oklch(18% 0.015 150) 0%, oklch(22% 0.020 148) 42%,
+      oklch(25% 0.022 140) 72%, oklch(17% 0.014 150) 100%);
+  --skin-edge: oklch(45% 0.024 145);
+  --skin-shadow: 0 2px 8px oklch(10% 0.012 150 / .35);
+
+  /* 形状语言：方角、细线、无硬投影（quieter：靠留白与线稿建立层次） */
+  --r-sm: 2px; --r-md: 3px; --r-lg: 4px;
+  --shadow-sm: var(--skin-shadow);
+  --shadow-md: 0 8px 20px oklch(10% 0.012 150 / .38);
+  --skin-display-weight: 800;
+  --skin-display-spacing: .08em;
+  --skin-display-transform: uppercase;
+}
+
+/* ------------------------------------------------------------
+ * 3. 背景纹理 · 第三层视觉层级
+ *    可爱：粉→蜜桃→薄荷→蓝的柔和网格渐变 + 糖霜圆点
+ *    雾林：雾气渐层 + 18px 纸纤维细点 + 叶影（装饰层），无硬刻线
+ * ------------------------------------------------------------ */
+[data-theme="kawaii"] .main,
+[data-theme="kawaii"] .view-body,
+.skin-kawaii {
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.075 350 / .30) 1.1px, transparent 1.4px),
+    radial-gradient(820px 520px at 4% 2%, oklch(91% 0.100 350 / .75), transparent 72%),
+    radial-gradient(760px 480px at 98% 10%, oklch(91% 0.095 205 / .65), transparent 74%),
+    radial-gradient(780px 520px at 52% 100%, oklch(93% 0.105 95 / .70), transparent 76%),
+    var(--skin-grad);
+  background-size: 24px 24px, auto, auto, auto, auto;
+  background-attachment: scroll;
+}
+[data-theme="kawaii"] .sidebar {
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.075 350 / .28) 1.1px, transparent 1.4px),
+    linear-gradient(180deg, oklch(95% 0.055 350), oklch(93% 0.070 310));
+  background-size: 22px 22px, auto;
+}
+
+[data-theme="wild"] .main,
+[data-theme="wild"] .view-body,
+.skin-wild {
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.020 85 / .035) 1px, transparent 1.3px),
+    radial-gradient(900px 620px at 82% 8%, oklch(34% 0.028 145 / .30), transparent 72%),
+    radial-gradient(760px 520px at 8% 92%, oklch(28% 0.022 150 / .35), transparent 76%),
+    var(--skin-grad);
+  background-size: 18px 18px, auto, auto, auto;
+  background-attachment: scroll;
+}
+[data-theme="wild"] .sidebar {
+  background-image:
+    radial-gradient(circle at 50% 50%, oklch(80% 0.020 85 / .028) 1px, transparent 1.3px),
+    linear-gradient(180deg, oklch(16% 0.014 150), oklch(20% 0.018 150));
+  background-size: 18px 18px, auto;
+}
+
+/* ------------------------------------------------------------
+ * 4. 组件变形 · 同一套 DOM，两套形状语言
+ * ------------------------------------------------------------ */
+
+/* —— 顶栏 / 标题 —— */
+[data-theme="kawaii"] .titlebar {
+  background: linear-gradient(90deg, oklch(97% 0.030 350), oklch(96% 0.045 45) 52%, oklch(96% 0.040 205));
+  border-bottom: 2px solid var(--line-strong);
+}
+[data-theme="kawaii"] .brand-word {
+  font-weight: 850; letter-spacing: .02em;
+}
+[data-theme="kawaii"] .brand-word b { color: var(--accent); }
+[data-theme="kawaii"] .brand-mark rect { rx: 10; }
+
+[data-theme="wild"] .titlebar {
+  background: linear-gradient(90deg, oklch(17% 0.015 150), oklch(22% 0.018 150) 60%, oklch(17% 0.015 150));
+  border-bottom: 1px solid var(--line-strong);
+}
+[data-theme="wild"] .brand-word {
+  font-weight: 800; letter-spacing: .10em; text-transform: uppercase;
+}
+[data-theme="wild"] .brand-sub {
+  text-transform: uppercase; letter-spacing: .14em; font-size: 10px;
+}
+[data-theme="wild"] .workspace-head { border-bottom: 1px solid var(--line-strong); }
+[data-theme="wild"] .workspace-head h1 {
+  font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+}
+[data-theme="wild"] .panel-head h2,
+[data-theme="wild"] .eyebrow { letter-spacing: .12em; text-transform: uppercase; }
+
+/* —— 面板 / 卡片 —— */
+[data-theme="kawaii"] .panel,
+[data-theme="kawaii"] .chat-compose,
+[data-theme="kawaii"] .chat-scroll {
+  border: 2px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--skin-shadow);
+}
+[data-theme="kawaii"] .panel-head { border-bottom: 2px solid var(--line); }
+[data-theme="kawaii"] .chat-bubble {
+  border: 2px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 3px 0 oklch(88% 0.05 350);
+}
+[data-theme="kawaii"] .chat-avatar { border-radius: 12px; }
+
+[data-theme="wild"] .panel,
+[data-theme="wild"] .chat-compose,
+[data-theme="wild"] .chat-scroll {
+  border: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-theme="wild"] .panel-head {
+  border-bottom: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+}
+[data-theme="wild"] .chat-bubble {
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-theme="wild"] .chat-avatar { border-radius: 2px; border: 1px solid var(--line-strong); }
+
+/* —— 按钮 —— */
+[data-theme="kawaii"] .btn,
+[data-theme="kawaii"] .icon-btn,
+[data-theme="kawaii"] .mini-btn {
+  border-radius: 999px;
+  font-weight: 700;
+}
+[data-theme="kawaii"] .btn-primary {
+  background: linear-gradient(135deg, oklch(62% 0.185 355), oklch(52% 0.195 350));
+  box-shadow: 0 4px 0 oklch(43% 0.15 350), 0 8px 16px oklch(58% 0.13 350 / .25);
+}
+[data-theme="kawaii"] .btn-primary:hover { transform: translateY(-2px); }
+[data-theme="kawaii"] .btn-outline { border: 2px solid var(--line-strong); }
+
+[data-theme="wild"] .btn,
+[data-theme="wild"] .icon-btn {
+  border-radius: 0; text-transform: uppercase; letter-spacing: .08em; font-weight: 700;
+}
+[data-theme="wild"] .btn-primary {
+  background: var(--accent); color: var(--on-accent);
+  border: 1px solid var(--accent);
+  box-shadow: none;
+}
+[data-theme="wild"] .btn-primary:hover { background: var(--accent-hover); }
+[data-theme="wild"] .btn-outline { border: 1px solid var(--line-strong); }
+[data-theme="wild"] .btn-danger { box-shadow: none; }
+
+/* —— 标签 / 状态 —— */
+[data-theme="kawaii"] .tag { border-radius: 999px; font-weight: 650; }
+[data-theme="wild"] .tag {
+  border-radius: 0; border-left: 2px solid currentColor;
+  text-transform: uppercase; letter-spacing: .06em; font-size: 10px;
+}
+
+/* —— 输入框 —— */
+[data-theme="kawaii"] .input, [data-theme="kawaii"] .textarea,
+[data-theme="kawaii"] .select, [data-theme="kawaii"] .chat-compose textarea {
+  border-radius: var(--r-md);
+}
+[data-theme="wild"] .input, [data-theme="wild"] .textarea,
+[data-theme="wild"] .select {
+  border-radius: 0; border-left: 2px solid var(--accent);
+}
+
+/* ------------------------------------------------------------
+ * 5. 主题化下拉框 · 菜单随皮肤变形，且每个选项带主题色标
+ * ------------------------------------------------------------ */
+.wb-select-option { --swatch: var(--text-3); }
+.wb-select-option::before {
+  content: ''; flex: none; width: 12px; height: 12px; margin-right: 8px;
+  border-radius: 50%; background: var(--swatch);
+  box-shadow: inset 0 0 0 1px oklch(50% 0 0 / .25);
+}
+.wb-select-option[data-value="light"]  { --swatch: oklch(97% 0.009 82); }
+.wb-select-option[data-value="dark"]   { --swatch: oklch(20.5% 0.012 75); }
+.wb-select-option[data-value="kawaii"] { --swatch: oklch(88% 0.145 350); }
+.wb-select-option[data-value="wild"]   { --swatch: oklch(80% 0.085 85); }
+
+.theme-pick .wb-select-btn {
+  min-width: 196px; max-width: 240px; justify-content: space-between;
+  padding: 8px 12px; font-size: 12.5px; font-weight: 700;
+  border: 1px solid var(--line-strong); background: var(--panel);
+}
+.theme-pick .wb-select-menu { min-width: 246px; max-width: 300px; }
+
+[data-theme="kawaii"] .theme-pick .wb-select-btn,
+[data-theme="kawaii"] .theme-pick .wb-select-menu {
+  border: 2px solid var(--skin-edge); border-radius: var(--r-md);
+  box-shadow: var(--skin-shadow);
+}
+[data-theme="kawaii"] .wb-select-option { border-radius: 10px; font-weight: 650; }
+[data-theme="kawaii"] .wb-select-option::before { border-radius: 50%; box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--skin-edge); }
+
+[data-theme="wild"] .theme-pick .wb-select-btn,
+[data-theme="wild"] .theme-pick .wb-select-menu {
+  border: 1px solid var(--skin-edge); border-radius: 0;
+  box-shadow: var(--skin-shadow);
+}
+[data-theme="wild"] .theme-pick .wb-select-btn { text-transform: uppercase; letter-spacing: .08em; }
+[data-theme="wild"] .wb-select-option { border-radius: 0; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+[data-theme="wild"] .wb-select-option::before { border-radius: 0; width: 10px; height: 10px; transform: rotate(45deg); }
+[data-theme="wild"] .wb-select-option[aria-selected="true"] { border-left: 2px solid var(--accent); }
+
+/* ------------------------------------------------------------
+ * 6. 设置页主题预览条 · 主视觉 + 辅助元素 + 色板（应用内落点）
+ * ------------------------------------------------------------ */
+.theme-strip {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: var(--s4);
+  margin: var(--s2) 0 var(--s1); padding: var(--s3) var(--s4);
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--panel); overflow: hidden; position: relative;
+}
+.theme-strip-art { width: 76px; height: 76px; flex: none; }
+.theme-strip-art svg { width: 100%; height: 100%; display: block; }
+.theme-strip-copy { flex: 1; min-width: 0; }
+.theme-strip-copy b { display: block; font-size: 14px; font-weight: 800; }
+.theme-strip-copy .hint { margin-top: 4px; line-height: 1.6; }
+.theme-strip-swatches { display: flex; gap: 6px; flex: none; }
+.theme-strip-swatches i {
+  display: block; width: 18px; height: 34px; border-radius: 4px;
+  box-shadow: inset 0 0 0 1px oklch(50% 0 0 / .18);
+}
+.theme-strip-swatches i:nth-child(1) { background: var(--skin-1, var(--surface-sunk)); }
+.theme-strip-swatches i:nth-child(2) { background: var(--skin-2, var(--surface-hover)); }
+.theme-strip-swatches i:nth-child(3) { background: var(--skin-3, var(--border)); }
+.theme-strip-swatches i:nth-child(4) { background: var(--skin-4, var(--text-3)); }
+.theme-strip-swatches i:nth-child(5) { background: var(--skin-5, var(--accent-soft)); }
+.theme-strip-swatches i:nth-child(6) { background: var(--skin-6, var(--accent)); }
+
+/* 未启用皮肤的 light/dark 也有对应色板，避免预览条空白 */
+:root[data-theme="light"] .theme-strip { --skin-1: oklch(97.2% 0.009 82); --skin-2: oklch(95.4% 0.010 82); --skin-3: oklch(89.5% 0.009 78); --skin-4: oklch(57% 0.012 68); --skin-5: oklch(93.5% 0.035 40); --skin-6: oklch(56% 0.175 38); }
+:root[data-theme="dark"]  .theme-strip { --skin-1: oklch(17% 0.012 75); --skin-2: oklch(20.5% 0.012 75); --skin-3: oklch(29% 0.012 75); --skin-4: oklch(63% 0.012 80); --skin-5: oklch(29% 0.055 38); --skin-6: oklch(66% 0.150 38); }
+
+[data-theme="kawaii"] .theme-strip {
+  border: 2px solid var(--skin-edge); border-radius: var(--r-lg);
+  box-shadow: var(--skin-shadow);
+  background: linear-gradient(100deg, oklch(96% 0.05 350), oklch(96% 0.05 75) 55%, oklch(95% 0.05 205));
+}
+[data-theme="kawaii"] .theme-strip-swatches i { border-radius: 999px; height: 26px; width: 26px; box-shadow: 0 0 0 2px var(--panel); }
+[data-theme="wild"] .theme-strip {
+  border: 1px solid var(--line-strong); border-left: 2px solid var(--accent); border-radius: 0;
+  background: linear-gradient(100deg, oklch(16% 0.014 150), oklch(24% 0.020 148));
+  box-shadow: none;
+}
+[data-theme="wild"] .theme-strip-swatches i { border-radius: 0; height: 30px; width: 14px; transform: skewX(-8deg); }
+[data-theme="wild"] .theme-strip-copy b { text-transform: uppercase; letter-spacing: .10em; font-weight: 800; }
+
+@media (max-width: 600px) {
+  .theme-strip {
+    display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start;
+    gap: 6px 12px; padding: 10px 12px;
+  }
+  .theme-strip-art { grid-row: span 2; align-self: center; width: 44px; height: 44px; }
+  .theme-strip-swatches { grid-column: 2; flex-wrap: wrap; }
+  .theme-strip .theme-strip-swatches i { width: 14px; height: 14px; }
+}
+
+/* 皮肤专属插画按当前主题切换，避免四套图同时出现 */
+.theme-strip-art [data-skin] { display: none; }
+:root[data-theme="light"]  .theme-strip-art [data-skin="light"],
+:root[data-theme="dark"]   .theme-strip-art [data-skin="dark"],
+[data-theme="kawaii"] .theme-strip-art [data-skin="kawaii"],
+[data-theme="wild"]   .theme-strip-art [data-skin="wild"] { display: block; }
+.theme-strip-text [data-skin] { display: none; }
+:root[data-theme="light"]  .theme-strip-text [data-skin="light"],
+:root[data-theme="dark"]   .theme-strip-text [data-skin="dark"],
+[data-theme="kawaii"] .theme-strip-text [data-skin="kawaii"],
+[data-theme="wild"]   .theme-strip-text [data-skin="wild"] { display: inline; }
+
+/* ------------------------------------------------------------
+ * 7. 全屏氛围装饰 · 只在两套皮肤启用，四角分布、不覆盖内容
+ * ------------------------------------------------------------ */
+.theme-decor { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; display: none; }
+[data-theme="kawaii"] .theme-decor,
+[data-theme="wild"] .theme-decor { display: block; }
+.theme-decor [data-decor] { display: none; position: absolute; opacity: .11; }
+[data-theme="kawaii"] .theme-decor [data-decor="kawaii"],
+[data-theme="wild"] .theme-decor [data-decor="wild"] { display: block; }
+.theme-decor .decor-bl { left: -60px; bottom: -70px; width: 340px; height: 340px; opacity: .17; }
+.theme-decor .decor-tr { right: -50px; top: 46px; width: 280px; height: 280px; opacity: .11; }
+.theme-decor .decor-tl { left: 210px; top: 64px; width: 170px; height: 170px; opacity: .10; }
+/* 雾林是静态标本：线稿不漂浮，避免长时间注视时的干扰 */
+[data-theme="wild"] .theme-decor .decor-bl,
+[data-theme="wild"] .theme-decor .decor-tr,
+[data-theme="wild"] .theme-decor .decor-tl { animation: none; opacity: .10; }
+
+/* ------------------------------------------------------------
+ * 8. 动效与降级：只用于氛围漂浮，尊重系统减弱动效设置
+ * ------------------------------------------------------------ */
+@media (prefers-reduced-motion: no-preference) {
+  .theme-decor .decor-bl { animation: skin-float 9s ease-in-out infinite; }
+  .theme-decor .decor-tr { animation: skin-float 12s ease-in-out infinite reverse; }
+  .theme-decor .decor-tl { animation: skin-float 7s ease-in-out infinite 1.2s; }
+}
+@keyframes skin-float {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50%      { transform: translate3d(0, -14px, 0) rotate(4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-decor [data-decor] { animation: none !important; transition: none !important; }
+}
+
+/* ------------------------------------------------------------
+ * 9. 遗留项目页（legacy.html iframe）· 冷墨控制台与项目卡片跟随皮肤
+ *    legacy.html 是独立文档，只引入 styles.css + 本文件；
+ *    主题名由 shell.js::forwardTheme() 与 app.js 的 message 通道同步。
+ *    控制台仍保持深色以保证日志长时可读，只是色相换成当前皮肤。
+ * ------------------------------------------------------------ */
+[data-theme="kawaii"] {
+  --console-bg: oklch(30% 0.055 350);
+  --console-head: oklch(34% 0.060 350);
+  --console-ink: oklch(96% 0.012 350);
+  --console-dim: oklch(80% 0.025 350);
+  --console-faint: oklch(64% 0.030 350);
+  --console-line: oklch(42% 0.055 350);
+}
+[data-theme="wild"] {
+  --console-bg: oklch(13% 0.016 150);
+  --console-head: oklch(17% 0.018 150);
+  --console-ink: oklch(92% 0.012 85);
+  --console-dim: oklch(76% 0.018 85);
+  --console-faint: oklch(60% 0.020 85);
+  --console-line: oklch(28% 0.020 150);
+}
+[data-theme="kawaii"] .project-row {
+  border: 2px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--skin-shadow);
+}
+[data-theme="wild"] .project-row {
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  box-shadow: none;
+}
+/* 遗留页的 .workspace 有不透明底色，会盖住 .main 的纹理；这里补一层同样的纸纹 */
+[data-theme="kawaii"] .workspace {
+  background-image: radial-gradient(circle at 50% 50%, oklch(80% 0.075 350 / .25) 1.1px, transparent 1.4px);
+  background-size: 24px 24px;
+}
+[data-theme="wild"] .workspace {
+  background-image: radial-gradient(circle at 50% 50%, oklch(80% 0.020 85 / .035) 1px, transparent 1.3px);
+  background-size: 18px 18px;
+}
+/* 可爱皮肤：卡片顶部那条 3px 直角状态横杠是「工业卡片」语言，和粉彩大圆角 / 2px 描边冲突。
+   状态本来就有卡片右上角的「● 文字」表达，直接隐藏不丢信息，也不再加一层装饰。 */
+[data-theme="kawaii"] .project-row::before { display: none; }

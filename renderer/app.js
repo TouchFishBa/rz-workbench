@@ -53,9 +53,11 @@
   }
   const report = (err, title) => toast(title || '操作失败', err && err.message ? err.message : String(err), 'error');
 
-  function applyTheme() {
+  function applyTheme(skipPersist) {
     document.documentElement.dataset.theme = state.theme;
-    $('#themeBtn').innerHTML = state.theme === 'dark' ? I.sun : I.moon;
+    $('#themeBtn').innerHTML = ['dark', 'wild'].includes(state.theme) ? I.sun : I.moon;
+    // 嵌入态的主题属于外层 Shell，不写自己的 localStorage，避免污染独立打开时的偏好
+    if (skipPersist) return;
     try { localStorage.setItem('wb-theme', state.theme); } catch { /* file:// 下可能不可用 */ }
   }
 
@@ -965,20 +967,30 @@
     $('#demoBadge').hidden = WB.mode !== 'demo';
     $('#modeLabel').textContent = WB.mode === 'electron' ? '本地 JSON 存储 · 桌面模式'
       : WB.mode === 'web' ? '本地 JSON 存储 · 浏览器模式' : '演示数据 · 不会保存';
+    const q = new URLSearchParams(location.search);
+    const THEMES = ['light', 'dark', 'kawaii', 'wild'];
+    const urlTheme = THEMES.includes(q.get('theme')) ? q.get('theme') : null;
     try {
       const saved = localStorage.getItem('wb-theme');
       const snap = await WB.invoke('snapshot');
-      state.theme = saved || snap.settings?.theme || 'light';
-    } catch { state.theme = 'light'; }
-    applyTheme();
+      state.theme = (IS_EMBEDDED && urlTheme) || saved || snap.settings?.theme || 'light';
+    } catch { state.theme = (IS_EMBEDDED && urlTheme) || 'light'; }
+    applyTheme(IS_EMBEDDED);
     if (IS_EMBEDDED) {
       // 桌面版 IPC 只到主框架，iframe 自己收不到事件；统一由外层 Shell 转发。
       // 内嵌页不再自行订阅，避免同一事件被处理两次（日志重复）。
       window.addEventListener('message', (e) => {
         if (e.source !== window.parent) return;
-        const evt = e && e.data;
-        if (evt && evt.__wbEvent) onBackendEvent(evt.__wbEvent);
+        const d = e && e.data;
+        if (d && d.__wbTheme && THEMES.includes(d.__wbTheme)) {
+          state.theme = d.__wbTheme;
+          applyTheme(true);
+          return;
+        }
+        if (d && d.__wbEvent) onBackendEvent(d.__wbEvent);
       });
+      // iframe 何时加载完成由浏览器决定：主动向父窗口要一次当前主题，避免错过切换消息
+      window.parent.postMessage({ __wbThemeRequest: 1 }, '*');
     } else {
       WB.on(onBackendEvent);
     }

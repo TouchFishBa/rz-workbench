@@ -67,14 +67,14 @@
           <tbody>${items.map((x) => `<tr>${cols.map((c) => `<td>${cell(x, c)}</td>`).join('')}
             <td><div class="row-actions"><button class="mini-btn" data-edit="${UI.esc(x.id)}" title="编辑">${UI.icon('edit')}</button><button class="mini-btn danger" data-del="${UI.esc(x.id)}" title="删除">${UI.icon('trash')}</button></div></td></tr>`).join('')}</tbody></table>`;
         box.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => edit(items.find((x) => x.id === b.dataset.edit))));
-        box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => removeRecord(b.dataset.del)));
+        box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => removeRecord(b.dataset.del, items.find(x => x.id === b.dataset.del)?.cloudVersion)));
       }
 
-      async function removeRecord(id) {
+      async function removeRecord(id, expectedVersion) {
         const yes = await UI.confirm('删除这条记录？', '删除后无法撤销。', { danger: true, yes: '删除' });
         if (!yes) return;
         try {
-          await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id } });
+          await ctx.rpc('module.mutate', { moduleId: mid, action: 'delete', payload: { id }, expectedVersion });
           UI.toast('已删除'); load(); ctx.refresh();
         } catch (err) { UI.toast('删除失败', err.message, 'error'); }
       }
@@ -86,6 +86,7 @@
             return `<span class="${over ? 'is-overdue' : ''}">${UI.esc(c.label)} ${UI.esc(UI.fmtDate(row[c.key]))}</span>`;
           }
           if (c.type === 'tags') return U.splitTags(row[c.key]).slice(0, 2).map((t) => `<span class="tag">${UI.esc(t)}</span>`).join('');
+          if (c.type === 'image') return row[c.key] ? `<img class="board-thumb" src="${UI.esc(row[c.key])}" alt="${UI.esc(c.label)}">` : '';
           return `<span>${UI.esc(c.label)} ${UI.esc(U.str(row[c.key], 20))}</span>`;
         }).join('');
         return `<div class="board-card">
@@ -134,13 +135,24 @@
         if (fld.type === 'enum') return `<span class="tag is-info">${UI.esc(v)}</span>`;
         if (fld.type === 'datetime' || fld.type === 'date') return `<span style="white-space:nowrap">${UI.esc(UI.fmtDate(v))}</span>`;
         if (fld.type === 'url') return `<a href="${UI.esc(v)}" target="_blank" rel="noopener" style="color:var(--info)">${UI.esc(v)}</a>`;
+        if (fld.type === 'image') return v ? `<img class="cell-thumb" src="${UI.esc(v)}" alt="${UI.esc(fld.label)}">` : '<span>—</span>';
         return `<span ${fld.key === schema.primary ? 'style="font-weight:650;color:var(--text)"' : ''}>${UI.esc(U.str(v, 80) || '—')}</span>`;
       }
       async function edit(item) {
-        const payload = await UI.formModal(schema, item, { title: item ? `编辑${schema.title}` : `新增${schema.title}`, wide: true });
+        const payload = await UI.formModal(schema, item, {
+          title: item ? `编辑${schema.title}` : `新增${schema.title}`, wide: true,
+          onSave: data => {
+            if (item && root.WB?.isCloud) {
+              for (const field of schema.fields) {
+                if (field.type === 'image' && data[field.key] === item[field.key]) delete data[field.key];
+              }
+            }
+            return ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create',
+              expectedVersion: item?.cloudVersion, payload: item ? { id: item.id, patch: data } : data });
+          },
+        });
         if (!payload) return;
         try {
-          await ctx.rpc('module.mutate', { moduleId: mid, action: item ? 'update' : 'create', payload: item ? { id: item.id, patch: payload } : payload });
           UI.toast(item ? '已更新' : '已新增'); load(); ctx.refresh();
         } catch (err) { UI.toast('保存失败', err.message, 'error'); }
       }
@@ -171,8 +183,9 @@
   /** 原有「本地项目启动」界面：嵌入时隐藏与外层重复的标题栏元素，业务能力零迁移 */
   root.ModuleViews.legacy = {
     render(container) {
+      const theme = (root.WorkbenchShell && root.WorkbenchShell.state && root.WorkbenchShell.state.theme) || 'light';
       container.innerHTML = `<div style="display:flex;flex-direction:column;height:100%">
-        <iframe class="legacy-frame" src="legacy.html?embed=1" title="本地项目启动工作台" style="flex:1;min-height:0"></iframe>
+        <iframe class="legacy-frame" src="legacy.html?embed=1&theme=${encodeURIComponent(theme)}" title="本地项目启动工作台" style="flex:1;min-height:0"></iframe>
       </div>`;
     },
   };

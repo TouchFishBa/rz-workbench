@@ -2,10 +2,12 @@
 /* ============================================================
  * ReminderService · 到点弹窗提醒
  *
- * 通用做法：扫描所有启用模块里的 datetime 字段（优先 remindAt「提醒时间」，
- * 其次 dueAt「截止日期」），到点就通过宿主回调发一条 reminder 事件，
+ * 通用做法：扫描所有启用模块里【显式声明】的提醒字段（remindAt「提醒时间」
+ * 或 dueAt「截止日期」），到点就通过宿主回调发一条 reminder 事件，
  * 由 Electron 发原生通知 + 前端弹窗。已触发记录存独立的 agent_reminders.json，
- * 不往业务记录里塞字段，因此早期生成的自定义模块也能立刻具备提醒能力。
+ * 不往业务记录里塞字段。只有待办类模块才有这些字段（生成器模板与
+ * ensureUpgrades 都会补 remindAt）；记账/导航/琐事的 occurredAt、addedAt
+ * 是业务时间，绝不当作提醒时间，否则每记一笔都会弹窗。
  *
  * 截止时间已过且状态不是「已完成」的事项，会自动把状态补成「已过期」——
  * 枚举里原本没有这个值时，BaseModule 会自动扩展 schema，不用手工改定义。
@@ -37,7 +39,7 @@
     _saveFired(map) { try { St.writeJson(this.adapter, FIRED_KEY, map); } catch { /* 提醒状态丢失不应影响工作台 */ } }
     _key(moduleId, id, field, ts) { return `${moduleId}:${id}:${field}:${ts}`; }
 
-    /** 挑出这个模块用于提醒的时间字段：优先「提醒时间」，其次「截止日期」 */
+    /** 挑出这个模块用于提醒的时间字段：只认显式的「提醒时间 / 截止日期」，不猜业务时间 */
     _timeFields(mod) {
       const fields = mod.schema.fields.filter((f) => f.type === 'datetime' || f.type === 'date');
       const remind = fields.find((f) => /^remindAt$/i.test(f.key) || /提醒/.test(f.label));
@@ -45,7 +47,6 @@
       const out = [];
       if (remind) out.push({ field: remind, kind: 'remind' });
       if (due) out.push({ field: due, kind: 'due' });
-      if (!out.length && fields.length) out.push({ field: fields[0], kind: 'remind' });
       return out;
     }
 

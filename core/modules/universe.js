@@ -68,6 +68,18 @@
       let m = mods.find((x) => x.id === s && alive(x));
       if (!m) m = mods.find((x) => x.refId === s && alive(x));
       if (!m) m = mods.find((x) => x.name === s && alive(x));
+      // 宽容匹配：用户/模型常说「备忘模块」「随手备忘模块」，去掉尾部「模块」再试，
+      // 仍不中就做唯一子串匹配（多个候选时不猜，如实报错）。软件是 Agent 的身体，不该因称呼差异认不出自己。
+      if (!m) {
+        const core = s.replace(/模块$/,'').trim();
+        if (core && core !== s) {
+          m = mods.find((x) => (x.refId === core || x.name === core) && alive(x));
+        }
+        if (!m && core) {
+          const cand = mods.filter((x) => alive(x) && (x.name.includes(core) || core.includes(x.name)));
+          if (cand.length === 1) m = cand[0];
+        }
+      }
       if (!m) return E.fail('NOT_FOUND', `找不到模块「${s}」；可用宇宙 id、业务模块 id（如 navigation）或模块名称`);
       const own = this.guard.assertOwner(m.owner);
       if (!E.isOk(own)) return own;
@@ -249,8 +261,18 @@
           d.history.push({ at: d.updatedAt, action: 'deactivate', by: 'system', reason: `依赖 ${rid} 被移除` });
           deactivated.push(d.id);
         }
-        return { record: U.clone(m), deactivated };
+        return { record: U.clone(m), deactivated, extraOps: this._registryStateOps(m.refId, 'disabled') };
       });
+    }
+
+    /** 业务模块（有 refId）的启停同步：把注册表 manifest 作为 doc op 纳入同一事务，
+     *  侧边栏随之刷新，撤销/回滚时注册表状态一起恢复。纯宇宙模块无 refId，返回空。 */
+    _registryStateOps(refId, state) {
+      if (!refId || !this.registry || !this.registry.get(refId)) return [];
+      const before = U.clone(this.registry.manifest);
+      const after = U.clone(before);
+      if (after.modules[refId]) after.modules[refId].state = state;
+      return [{ type: 'doc', key: 'registry', before, after }];
     }
     restore(id, meta) {
       const resolved = this.resolveId(id, { includeDeleted: true });
@@ -265,7 +287,7 @@
         delete m.deletedAt;
         m.updatedAt = Date.now();
         m.history.push({ at: m.updatedAt, action: 'restore', by: (meta && meta.actor) || 'user' });
-        return { record: U.clone(m) };
+        return { record: U.clone(m), extraOps: this._registryStateOps(m.refId, 'enabled') };
       });
     }
     /** 组合：把若干模块合成一个 composite（空间可组合） */
@@ -345,6 +367,50 @@
       }
       if (!n) return 0;
       const r = this.audit.apply({ actor: 'system', tool: 'ensure_ref_ids', reason: '补齐业务模块 id 映射' },
+        [{ type: 'doc', key: DOC_KEY, before, after }]);
+      return E.isOk(r) ? n : 0;
+    }
+
+    /**
+     * 幂等同步系统声明（页面/配置/能力/代码）：只按 id upsert system:true 的记录，
+     * 内容没变不落审计；用户接管过（system 被摘掉）的记录绝不覆盖。
+     * 声明由 SelfModel.declarations() 动态生成，取代 seedSystem 里的手写静态清单。
+     */
+    syncSystemDeclarations(declarations) {
+      if (!Array.isArray(declarations) || !declarations.length) return 0;
+      const before = U.clone(this._doc());
+      const after = U.clone(before);
+      const scope = this.guard.scope();
+      const now = Date.now();
+      let n = 0;
+      for (const d of declarations) {
+        if (!d || !d.id || !KINDS.includes(d.kind)) continue;
+        const existing = after.modules.find((m) => m.id === d.id);
+        if (existing) {
+          if (!existing.system || existing.status === 'deleted') continue;
+          const wantStatus = d.status === 'disabled' ? 'disabled' : 'enabled';
+          const same = existing.name === d.name && existing.description === d.description
+            && JSON.stringify(existing.files || []) === JSON.stringify(d.files || [])
+            && JSON.stringify(existing.deps || []) === JSON.stringify(d.deps || [])
+            && existing.status === wantStatus;
+          if (same) continue;
+          Object.assign(existing, { name: d.name, description: d.description, files: U.clone(d.files || []), deps: U.clone(d.deps || []), status: wantStatus, updatedAt: now });
+          existing.history = (existing.history || []).concat([{ at: now, action: 'update', by: 'system' }]);
+          n += 1;
+        } else {
+          after.modules.push({
+            id: d.id, refId: d.refId || null, kind: d.kind, name: d.name, description: U.str(d.description, 300),
+            owner: '*', workspaceId: scope.workspaceId, status: d.status === 'disabled' ? 'disabled' : 'enabled', version: 1,
+            deps: U.clone(d.deps || []), files: U.clone(d.files || []), tags: U.clone(d.tags || ['system']),
+            schema: null, config: null, layout: null, capability: null,
+            createdAt: now, updatedAt: now, createdBy: 'system', history: [{ at: now, action: 'create', by: 'system' }],
+            system: true,
+          });
+          n += 1;
+        }
+      }
+      if (!n) return 0;
+      const r = this.audit.apply({ actor: 'system', tool: 'sync_system_declarations', reason: '同步系统页面/配置/能力声明' },
         [{ type: 'doc', key: DOC_KEY, before, after }]);
       return E.isOk(r) ? n : 0;
     }

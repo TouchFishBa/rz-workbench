@@ -21,6 +21,7 @@
       invoke: (...args) => parentWB.invoke(...args),
       on: (fn) => parentWB.on(fn),
       init: async () => {
+        document.body.dataset.hostMode = parentWB.mode;
         document.body.dataset.mode = parentWB.mode;
         return parentWB.capabilities;
       },
@@ -32,6 +33,16 @@
   // http 协议不代表一定挂着我们的后端（例如编辑器内置静态预览），init() 会探测后回退到 demo
   let mode = window.workbench ? 'electron'
     : /^https?:$/.test(location.protocol) ? 'web' : 'demo';
+  const cloud = window.MyDeskCloud ? new window.MyDeskCloud.CloudClient(window) : null;
+  const cloudWorkbench = cloud ? new window.MyDeskCloud.CloudWorkbench(cloud, emit) : null;
+  let cloudStatus = '';
+
+  if (cloud) Object.assign(cloud, {
+    previewImport: bundle => cloudWorkbench.backupReport(bundle, false),
+    importBundle: bundle => cloudWorkbench.backupReport(bundle, true),
+    exportBundle: () => cloudWorkbench.exportBundle(),
+    initialize: () => cloudWorkbench.initialize(),
+  });
 
   function emit(evt) { for (const fn of [...listeners]) { try { fn(evt); } catch (err) { console.error(err); } } }
 
@@ -82,21 +93,50 @@
     return json.data;
   }
 
+  async function localInvoke(method, args) {
+    if (mode === 'electron') {
+      const r = await window.workbench.invoke(method, ...args);
+      if (!r.ok) throw new Error(r.error?.message || '请求失败');
+      return r.data;
+    }
+    if (mode === 'web') return httpInvoke(method, args);
+    return window.DemoBackend.invoke(method, ...args);
+  }
+
+  function updateCloudStatus(value) {
+    cloudStatus = value;
+    emit({ type: 'cloud-status', payload: value });
+  }
+
   const WB = {
     get mode() { return mode; },
+    get isCloud() { return cloud?.mode === 'cloud'; },
+    get cloudStatus() { return cloudStatus; },
+    cloud,
     capabilities: { nativePicker: mode === 'electron', mode, platform: '' },
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async invoke(method, ...args) {
-      if (mode === 'electron') {
-        const r = await window.workbench.invoke(method, ...args);
-        if (!r.ok) throw new Error(r.error?.message || '请求失败');
-        return r.data;
+      if (!WB.isCloud || method === 'window.control' && mode === 'electron') return localInvoke(method, args);
+      if (method === 'capabilities') return { nativePicker: false, mode: 'cloud', platform: '' };
+      if (method === 'snapshot') return { settings: {} };
+      if (method === 'settings.update' || method === 'window.control') return {};
+      if (method !== 'rpc') throw new Error('此操作请在 Windows 本地工作台使用');
+      const [operation, payload] = args;
+      const writing = /^(?:module\.(?:mutate|import|clear|generate|modify)|agent\.(?:chat|confirm|rollbackTo)|projectCatalog\.sync$)/.test(operation);
+      if (writing) updateCloudStatus('保存中');
+      try {
+        const data = await cloudWorkbench.rpc(operation, payload);
+        if (writing) updateCloudStatus(data?.ok === false ? '未保存' : '已保存');
+        return { success: true, data };
+      } catch (err) {
+        if (writing) updateCloudStatus('未保存');
+        return { success: false, error: { code: err.code, message: err.message } };
       }
-      if (mode === 'web') return httpInvoke(method, args);
-      return window.DemoBackend.invoke(method, ...args);
     },
+    invokeLocal(method, ...args) { return localInvoke(method, args); },
     async init() {
-      if (mode === 'web') {
+      if (cloud && (mode === 'electron' || cloud.hosted)) await cloud.init();
+      if (mode === 'web' && !cloud?.hosted) {
         let reachable = false;
         try {
           const res = await fetch('/api/capabilities', { cache: 'no-store' });
@@ -107,17 +147,20 @@
           WB.capabilities = { nativePicker: false, mode: 'demo', platform: '' };
         }
       }
-      document.body.dataset.mode = mode;
+      document.body.dataset.hostMode = mode;
+      document.body.dataset.mode = WB.isCloud ? 'cloud' : mode;
       try {
         const caps = await WB.invoke('capabilities');
         WB.capabilities = { nativePicker: !!caps.nativePicker, mode, platform: caps.platform || '' };
       } catch { /* 使用默认能力 */ }
 
       if (mode === 'electron') {
-        window.workbench.on(emit);
+        window.workbench.on(event => { if (!WB.isCloud) emit(event); });
+      } else if (cloud?.hosted) {
+        /* The cloud transport owns revision subscriptions. */
       } else if (mode === 'web') {
         const es = new EventSource('/api/events');
-        for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream']) {
+        for (const type of ['change', 'log', 'state', 'logs-cleared', 'reminder', 'chat-stream', 'ui-command', 'engineering-change']) {
           es.addEventListener(type, (e) => {
             try { emit({ type, payload: JSON.parse(e.data) }); } catch { /* ignore */ }
           });
